@@ -1,0 +1,31 @@
+HMIEmu
+Required Notice: Copyright HMIEmu contributors
+
+Licensed under the PolyForm Noncommercial License 1.0.0 (see LICENSE), except where a file or this notice says otherwise.
+
+Separately licensed parts
+-------------------------
+* boards/qemu/*.c are board models for QEMU. boards/qemu/build.sh copies them into a QEMU source tree and they are built into
+  qemu-system-arm, so they are under QEMU's own licence, GPL-2.0-or-later (each file carries the SPDX line; minidig.c is based on
+  QEMU's hw/arm/sabrelite.c). build.sh itself and everything else in this repository is under the PolyForm license above.
+* hmiemu/run/fr/frcore.c is our own C implementation of the Fujitsu FR instruction set. Its instruction semantics, cycle counts and
+  interrupt entry follow the Java FR core of the "Nikon firmware tools" (github.com/simeonpilgrim/nikon-firmware-tools), against which
+  it is checked instruction by instruction (hmiemu/dev/frcompare). No code of that project is included here; the project states no
+  licence of its own. Its Java core is fetched by `install` only when you ask for it, and is never shipped in this repository.
+
+Programs HMIEmu uses but does not include
+-----------------------------------------
+* QEMU (GPL-2.0-or-later), Unicorn, ffmpeg, Electron and the npm packages listed in app/package-lock.json are installed by you
+  (`doctor` proposes, `install` runs when you ask) under their own licences.
+* IDEmu (github.com/herrbimmer/IDEmu, PolyForm Noncommercial 1.0.0) and LIVI (github.com/f-io/LIVI, GPL-3.0) are reached over their own
+  interfaces (`bridge idemu`, `bridge livi`); no code of theirs is included. HMIEmu credits them in the README.
+
+Not included, not affiliated
+----------------------------
+* This project is not affiliated with, endorsed by or sponsored by BMW AG, MINI, Fujitsu, NXP or any other company named here. BMW,
+  MINI, iDrive and the other product names are trademarks of their owners and are used only to say which units HMIEmu is meant for.
+* This repository contains no BMW or MINI software, firmware, data, pictures or keys. Everything of that kind is read from your own
+  PSdZ data folder at set-up time and stays in your work folder (docs/INTERFACE.md, rule 1); what the repository records about the
+  units is written in our own words.
+* "Noncommercial" means what the license says: personal study, research, hobby and education are fine; selling HMIEmu or using it in
+  a commercial product or service is not allowed without a separate license from the licensor.

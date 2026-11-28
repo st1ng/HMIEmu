@@ -1,0 +1,38 @@
+# work folders (firmware, images, runs: never in the repository)
+/work/
+.hmiemu/
+*.bin
+*.img
+*.raw
+*.pcap
+*.gpu2d
+*.gpu3d
+*.gpuvg
+*.png
+*.jpg
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# build output
+/build/
+/dist/
+hmiemu/setup/nrv2b
+*.so
+*.class
+app/out/
+app/dist/
+
+# Node
+node_modules/
+
+# editors and tools
+.idea/
+.vscode/
+.claude/
+.DS_Store

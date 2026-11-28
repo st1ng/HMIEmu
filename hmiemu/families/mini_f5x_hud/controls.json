@@ -1,0 +1,234 @@
+{
+  "family": "mini-f5x-hud",
+  "schema": 1,
+  "buses": [
+    {
+      "name": "k-can",
+      "port": "can",
+      "bitrate": 500000,
+      "note": "the K-CAN of the function processor (FR side)"
+    }
+  ],
+  "checksums": {
+    "bmw-crc8": {
+      "kind": "crc8",
+      "polynomial": "0x1D",
+      "reflected": false,
+      "final_xor": "0x00",
+      "description": "Start the register at 0, feed the message's data identifier low byte first, then its high byte, then the message's bytes from byte 1 to the last; the register is the checksum, written into byte 0."
+    }
+  },
+  "messages": [
+    {
+      "name": "network_management_510",
+      "label": "Body controller network management",
+      "bus": "k-can",
+      "id": "510",
+      "length": 8,
+      "cycle_ms": 100,
+      "init": "0000000000000010",
+      "fields": [],
+      "note": "The body controller's network management frame; with 12F it wakes the unit. Its other contents were not needed in the lab runs."
+    },
+    {
+      "name": "terminal_12F",
+      "label": "Terminal status",
+      "bus": "k-can",
+      "id": "12F",
+      "length": 8,
+      "cycle_ms": 100,
+      "init": "00808ADDF1013006",
+      "fields": [
+        {
+          "name": "terminal_status",
+          "start_bit": 16,
+          "length": 4,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 15,
+          "values": {
+            "10": "terminal 15 on (vehicle state 4 in the firmware)"
+          },
+          "note": "byte 2 low four bits, mapped by the firmware to its vehicle state: 6, 7 -> 2; 8, 9 -> 3; 10 -> 4; 11..13 -> 5; else 1. The HUD's switch-on logic wants state 4 or more. Only 10 was used in runs"
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x0044"
+      },
+      "note": "Byte 2 high four bits = 8 (the lab files send 8A). The firmware does not check this message's checksum; it is sent anyway, as in the lab files."
+    },
+    {
+      "name": "speed_1A1",
+      "label": "Vehicle speed",
+      "bus": "k-can",
+      "id": "1A1",
+      "length": 5,
+      "cycle_ms": 20,
+      "init": "00C0000091",
+      "fields": [
+        {
+          "name": "speed",
+          "start_bit": 16,
+          "length": 16,
+          "byte_order": "little",
+          "factor": 0.015625,
+          "offset": 0,
+          "unit": "km/h",
+          "min": 0,
+          "max": 400
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x00A9"
+      },
+      "note": "Bytes 2..3 little endian, km/h times 64; byte 1 high four bits C, byte 4 = 91. Taken unchecked by the firmware; the checksum is sent as in the lab files."
+    },
+    {
+      "name": "engine_0F3",
+      "label": "Engine data",
+      "bus": "k-can",
+      "id": "0F3",
+      "length": 8,
+      "cycle_ms": 20,
+      "init": "0000000000000000",
+      "fields": [
+        {
+          "name": "rpm",
+          "start_bit": 12,
+          "length": 12,
+          "byte_order": "little",
+          "factor": 10,
+          "offset": 0,
+          "unit": "1/min",
+          "min": 0,
+          "max": 12000,
+          "note": "0xFFF = not valid"
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x00A6"
+      }
+    }
+  ],
+  "signals": [
+    {
+      "name": "ignition",
+      "label": "Ignition",
+      "kind": "enum",
+      "states": {
+        "on": {
+          "send": [
+            {
+              "message": "network_management_510"
+            },
+            {
+              "message": "terminal_12F",
+              "fields": {
+                "terminal_status": 10
+              }
+            }
+          ],
+          "note": "the F-series cluster takes its terminal state from 12F; the network management 510 runs beside it"
+        },
+        "off": {
+          "send": [],
+          "note": "nothing is sent: the unit's network times out (not observed in the emulation)"
+        }
+      },
+      "verified": true
+    },
+    {
+      "name": "speed",
+      "label": "Speed",
+      "kind": "number",
+      "unit": "km/h",
+      "min": 0,
+      "max": 260,
+      "message": "speed_1A1",
+      "field": "speed",
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": true,
+      "note": "the shown value follows the firmware's speedometer lead (50 km/h on the bus is shown as 51)"
+    },
+    {
+      "name": "rpm",
+      "label": "Engine speed",
+      "kind": "number",
+      "unit": "1/min",
+      "min": 0,
+      "max": 7000,
+      "message": "engine_0F3",
+      "field": "rpm",
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": false,
+      "note": "the firmware takes 0F3 bits 12..23 into its HUD engine-speed section; not seen in a picture"
+    }
+  ],
+  "guidance": {
+    "transport": "most",
+    "source": "100",
+    "fblock": "82",
+    "instance": "0",
+    "names": "cic",
+    "dialect": "f54",
+    "registry": [
+      "52.0"
+    ],
+    "handles": {
+      "frame": "01",
+      "street": "02",
+      "distance": "03",
+      "unit": "04",
+      "arrow": "05",
+      "bar": "16"
+    },
+    "arrow_area": [
+      35,
+      15,
+      85,
+      65
+    ],
+    "gap_ms": 200,
+    "update_ms": 2000,
+    "note": "the HUD terminal (FBlock 82, instance 0, the first name set) in the HUD: street, distance, unit, distance bar and a filled arrow in the picture box (35,15)-(85,65); calls laid out as the F54 checks them (dialect f54: CreateInstance with a trailing u16, the bar value as i32 and 02, polygon kind 3); the probe is the network master (0x100) and the navigation (registry 52/00, the answer to 52/CFF). Needs the HUD coding (run_live.sh sets it with LIVE=1); docs/families/mini-f5x-hud.md section 8.5"
+  },
+  "not_available": {
+    "gear": "3FD (gear, data identifier 39) feeds the gear sections, but its values on this family are not verified"
+  }
+}

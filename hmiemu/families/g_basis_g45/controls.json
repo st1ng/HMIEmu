@@ -1,0 +1,15 @@
+{
+  "family": "g-basis-g45",
+  "schema": 1,
+  "buses": [],
+  "checksums": {},
+  "messages": [],
+  "signals": [],
+  "not_available": {
+    "ignition": "the function processor is not joined (its MCU is not modelled yet), so the run has no CAN port",
+    "speed": "the function processor is not joined (its MCU is not modelled yet), so the run has no CAN port",
+    "rpm": "the function processor is not joined (its MCU is not modelled yet), so the run has no CAN port",
+    "gear": "the function processor is not joined (its MCU is not modelled yet), so the run has no CAN port",
+    "guidance": "the graphics unit has SOME/IP (RICService2018), but the run has no Ethernet port yet"
+  }
+}

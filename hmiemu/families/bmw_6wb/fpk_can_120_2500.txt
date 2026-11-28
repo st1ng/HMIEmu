@@ -1,0 +1,6 @@
+# BMW 6WB (KOMBI-FPK_BO03): terminal 15 on, 120 km/h, 2500 1/min.  1 ms = 50000 ticks
+# The tachometer needs HUD_POKE=@6000000,31f84=00 (see docs/families/: with blank memories the unit keeps it switched off)
+510=0000000000000010/5000000
+12F=00808ADDF1013006/5000000+30000!a1!k44      # terminals, 100 ms
+1A1=00C0001E91/1000000+50000!a1!kA9            # speed, 20 ms: 0x1E00 / 64 = 120 km/h
+0F3=00A00F0000000000/1000000+70000!a1!kA6      # engine speed, 20 ms: bits 12..23 = 0x0FA, 10 1/min a count = 2500

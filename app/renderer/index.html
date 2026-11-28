@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'self'; script-src 'self'">
+<title>HMIEmu</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <nav id="steps" aria-label="Steps">
+    <h1>HMIEmu</h1>
+    <ol>
+      <li data-step="1"><button type="button"><span class="n">1</span><span class="t">PSdZ folder<small id="s1"></small></span></button></li>
+      <li data-step="2"><button type="button"><span class="n">2</span><span class="t">Requirements<small id="s2"></small></span></button></li>
+      <li data-step="3"><button type="button"><span class="n">3</span><span class="t">Set-up<small id="s3"></small></span></button></li>
+      <li data-step="4"><button type="button"><span class="n">4</span><span class="t">Run<small id="s4"></small></span></button></li>
+    </ol>
+  </nav>
+  <main>
+    <section id="step1" class="step">
+      <h2>PSdZ data folder</h2>
+      <p class="hint">Pick the folder with your own PSdZ data. It is only read; nothing is changed in it.</p>
+      <div class="row">
+        <button id="choose" class="primary" type="button">Choose folder…</button>
+        <code id="psdz-path">none chosen</code>
+        <button id="rescan" type="button" disabled>Scan again</button>
+      </div>
+      <div id="scan-status" class="status"></div>
+      <div id="families"></div>
+    </section>
+
+    <section id="step2" class="step" hidden>
+      <h2>Requirements <small id="fam2"></small></h2>
+      <p class="hint">Nothing is installed unless you press an Install button.</p>
+      <div id="doctor-status" class="status"></div>
+      <div id="reqs"></div>
+      <div class="row">
+        <button id="install-all" type="button" disabled>Install all missing</button>
+        <button id="recheck" type="button">Check again</button>
+        <button id="to-setup" class="primary" type="button" disabled>Continue to set-up</button>
+      </div>
+      <div id="install-job" class="job" hidden>
+        <progress id="install-bar" max="1" value="0"></progress><div id="install-text" class="status"></div>
+        <pre id="install-log" class="log"></pre>
+      </div>
+    </section>
+
+    <section id="step3" class="step" hidden>
+      <h2>Set-up <small id="fam3"></small></h2>
+      <p class="hint">Unpacks the units from the PSdZ folder into the work folder and builds what the run needs. Running it again is quick.</p>
+      <div class="row">
+        <label id="variant-wrap" hidden>Variant <select id="variant"><option value="">default</option></select></label>
+        <button id="start-setup" class="primary" type="button">Start set-up</button>
+        <button id="cancel-setup" type="button" hidden>Cancel</button>
+        <button id="to-run" type="button" hidden>Continue to run</button>
+      </div>
+      <progress id="setup-bar" max="1" value="0" hidden></progress>
+      <div id="setup-text" class="status"></div>
+      <pre id="setup-log" class="log" hidden></pre>
+    </section>
+
+    <section id="step4" class="step" hidden>
+      <div class="row head">
+        <h2>Run <small id="fam4"></small></h2>
+        <span id="run-state" class="badge">stopped</span>
+        <span class="grow"></span>
+        <label class="switch" title="Permanent supply (terminal 30)"><input id="power" type="checkbox" checked disabled><span>Power</span></label>
+        <button id="start-run" class="primary" type="button">Start</button>
+        <button id="stop-run" type="button" disabled>Stop</button>
+      </div>
+      <div id="run-text" class="status"></div>
+      <div id="screens">
+        <figure id="fig-cluster"><div class="screen"><img id="img-cluster" alt="Cluster picture" hidden><canvas id="gl-cluster" hidden></canvas><div class="ph">no picture yet</div></div><figcaption>Cluster <span id="cap-cluster"></span></figcaption></figure>
+        <figure id="fig-hud"><div class="screen"><img id="img-hud" alt="Head-up display picture" hidden><canvas id="gl-hud" hidden></canvas><div class="ph">no picture yet</div></div><figcaption>Head-up display <span id="cap-hud"></span></figcaption></figure>
+      </div>
+      <div id="bus-panels"></div>
+      <details id="log-wrap" open><summary>Log</summary><pre id="run-log" class="log"></pre></details>
+    </section>
+  </main>
+</div>
+<script src="gl-screen.js"></script>
+<script src="ports.js"></script>
+<script src="controls-panel.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

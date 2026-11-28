@@ -1,0 +1,283 @@
+{
+  "family": "rr-bo",
+  "schema": 1,
+  "buses": [
+    {
+      "name": "k-can",
+      "port": "can",
+      "bitrate": 500000,
+      "note": "the one CAN bus of the emulated function processor"
+    }
+  ],
+  "checksums": {
+    "bmw-crc8": {
+      "kind": "crc8",
+      "polynomial": "0x1D",
+      "reflected": false,
+      "final_xor": "0x00",
+      "description": "Start the register at 0, feed the message's data identifier low byte first, then its high byte, then the message's bytes from byte 1 to the last; the register is the checksum, written into byte 0."
+    }
+  },
+  "messages": [
+    {
+      "name": "network_management_510",
+      "label": "Body controller network management",
+      "bus": "k-can",
+      "id": "510",
+      "length": 8,
+      "cycle_ms": 200,
+      "init": "5010FFFFFFFFFFFF",
+      "fields": [
+        {
+          "name": "control",
+          "start_bit": 0,
+          "length": 8,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 255,
+          "note": "0x50: partial-network bit and active wake-up"
+        },
+        {
+          "name": "node",
+          "start_bit": 8,
+          "length": 8,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 255,
+          "note": "0x10, the body controller; other nodes 0x00..0x7F do not wake the cluster"
+        },
+        {
+          "name": "partial_networks",
+          "start_bit": 16,
+          "length": 48,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "note": "all bits set: every partial network requested"
+        }
+      ],
+      "note": "Without it the cluster's receive groups stay off and every other message is dropped."
+    },
+    {
+      "name": "vehicle_state_03C",
+      "label": "Vehicle state",
+      "bus": "k-can",
+      "id": "03C",
+      "length": 8,
+      "cycle_ms": 100,
+      "init": "0000000000010A00",
+      "fields": [
+        {
+          "name": "vehicle_state",
+          "start_bit": 48,
+          "length": 4,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 15,
+          "values": {
+            "7": "testing / diagnosis",
+            "8": "establishing readiness to drive",
+            "10": "driving",
+            "12": "ending readiness to drive"
+          },
+          "note": "only 7, 8, 10 and 12 keep full communication"
+        },
+        {
+          "name": "counter_high",
+          "start_bit": 12,
+          "length": 4,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "note": "must not be 0xF"
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x00C5"
+      },
+      "note": "Bytes 2..5 must not all be FF."
+    },
+    {
+      "name": "vehicle_number_380",
+      "label": "Vehicle number (last seven characters)",
+      "bus": "k-can",
+      "id": "380",
+      "length": 7,
+      "cycle_ms": 500,
+      "init": "00000000000000",
+      "fields": [
+        {
+          "name": "vin7",
+          "start_bit": 0,
+          "length": 56,
+          "byte_order": "big",
+          "kind": "ascii",
+          "default": "HMIEMU7",
+          "note": "must equal the stamp the set-up wrote into the coding data (setup.json, step kss: stamp) for the unit to count as coded"
+        }
+      ]
+    },
+    {
+      "name": "speed_1A1",
+      "label": "Vehicle speed",
+      "bus": "k-can",
+      "id": "1A1",
+      "length": 5,
+      "cycle_ms": 20,
+      "init": "0000000001",
+      "fields": [
+        {
+          "name": "speed",
+          "start_bit": 16,
+          "length": 16,
+          "byte_order": "little",
+          "factor": 0.015625,
+          "offset": 0,
+          "unit": "km/h",
+          "min": 0,
+          "max": 400
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "note": "No checksum. A frame whose counter does not change is ignored. Byte 4 = 01."
+    },
+    {
+      "name": "engine_0F3",
+      "label": "Engine data",
+      "bus": "k-can",
+      "id": "0F3",
+      "length": 8,
+      "cycle_ms": 20,
+      "init": "0000002000000000",
+      "fields": [
+        {
+          "name": "rpm",
+          "start_bit": 12,
+          "length": 12,
+          "byte_order": "little",
+          "factor": 10,
+          "offset": 0,
+          "unit": "1/min",
+          "min": 0,
+          "max": 12000,
+          "note": "valid up to raw 0x4B0"
+        },
+        {
+          "name": "engine_state",
+          "start_bit": 28,
+          "length": 2,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 3,
+          "values": {
+            "2": "running"
+          }
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x00A6"
+      }
+    }
+  ],
+  "signals": [
+    {
+      "name": "ignition",
+      "label": "Ignition",
+      "kind": "enum",
+      "states": {
+        "on": {
+          "send": [
+            {
+              "message": "network_management_510"
+            },
+            {
+              "message": "vehicle_state_03C",
+              "fields": {
+                "vehicle_state": 10
+              }
+            },
+            {
+              "message": "vehicle_number_380"
+            }
+          ],
+          "note": "the G-series cluster takes its terminal state from the vehicle state 03C; the network management 510 must run beside it"
+        },
+        "off": {
+          "send": [],
+          "note": "nothing is sent: the cluster's network times out (not observed in the emulation)"
+        }
+      },
+      "verified": true
+    },
+    {
+      "name": "speed",
+      "label": "Speed",
+      "kind": "number",
+      "unit": "km/h",
+      "min": 0,
+      "max": 260,
+      "message": "speed_1A1",
+      "field": "speed",
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "name": "rpm",
+      "label": "Engine speed",
+      "kind": "number",
+      "unit": "1/min",
+      "min": 0,
+      "max": 7000,
+      "message": "engine_0F3",
+      "field": "rpm",
+      "with": {
+        "engine_state": 2
+      },
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": false,
+      "note": "on the G30 Mid the value reaches the graphics unit but the rev counter's dial shows READY"
+    }
+  ],
+  "not_available": {
+    "gear": "the gear or selector message of this family is not known (receive list has 3FD; its layout here is not verified)"
+  }
+}

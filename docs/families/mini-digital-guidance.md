@@ -1,0 +1,190 @@
+# mini-digital: guidance on the instrument display (HUD terminal drawing) and PiP
+
+State of the work (sections 2 to 11 are the story up to the point where nothing drew; section 12 is the result: the guidance draws). The facts are in [mini-digital.md](mini-digital.md) sections 7.2, 7.3 and 8; this page is the
+consolidated picture: what was asked, what is established, what was tried (including what failed), where the work stands and what to do next.
+Every statement is marked as *run* (seen in a run of the emulation), *image* (read from the firmware image) or *guess*.
+
+## 1. The question
+
+The goal is to show the head unit's navigation guidance (the CarPlay plugin's arrow, distance and street, or the factory navigation's) on the emulated MINI digital
+cluster's **instrument display** (368 x 480, `out/cluster.png`), driven from IDEmu (the head unit emulation) through the family's MOST port. Two candidate
+mechanisms were followed: the **HUD terminal** (MOST FBlock 0x82, drawing calls: CreateInstance, FrameAddItem, SetVisibility, text, AddPolygon ...) and a **PiP**
+(picture-in-picture video of the head unit's navigation).
+
+## 2. Result in short
+
+1. **PiP is not the way for the instrument display on this variant** (image + run): the HMI's navigation PiP request (signal 0x138) is never consumed by the application, the layout
+   constant of the video path (function 0x004233E2) is 3 = no video input, and real cars with this cluster take guidance by terminal drawing (section 3). The unit's own
+   welcome video (VP8 clips decoded by the VPU model) does play (section 7), but is not drawn.
+2. **The terminal drawing is implemented in the HMI**, and calls can reach it. The wrapper's control-channel route answers them with the error 0x41, but a **batch in the function 0x300 Set**
+   (sections 4 and 5) pushes records into the HMI's queue, the HMI's handlers run, and a **polygon is stored in the instrument display's item table** (run).
+3. **At this point nothing was drawn yet** (the navigation widget was created, its draw function never ran, section 6). **Superseded: the guidance draws since section 12**, from MOST calls alone.
+4. The real head unit's "transmission type 4" is the head unit's *packetizer* (image of the head unit library, read by a reviewer); it is not reproduced; our 0x300 Sets are an equivalent
+   inlet on the cluster (section 4).
+
+## 3. What real cars show
+
+- Issue 41 of the nbtevo-carplay-advanced repository (a MINI F56, NBT Evo ID6, digital cluster, no windshield HUD): the factory navigation draws on the instrument display through 82/00 (device
+  0x0101) with SetVisibility 0x204, AddPolygon 0x21D (167 in 60 s), SwitchVisibility 0x20E, PotentiometerSetValue 0x227, all answered with ResultAck, handles 1 to 8 and 0x16; the plugin's CarPlay
+  arrows and distances show once its DSI transmission type is 4; ImageGetSize (C04) is refused with 0x41 for every handle in both cases.
+- Issue 176 of a public iDrive 6 Android Auto project for the Toyota Supra (MINI F60, 6WB digital cluster, HMI ID5_2111-540-2142A): with transmission type 0 every drawing call gets ErrorAck 0x41; **the factory navigation sends with
+  type 4** and the cluster answers it with ResultAck (also to a second client); a probe sent with type 4 got its ImageGetSize answer (handle 6 = 120 x 72), slowly.
+- The head unit's DSI message: `u32 client, u32 transmissionType, u32 variantTag (1 = TXControl), u32 variantValue (0), u16 dst, u16 src, u8 fblock, u8 inst, u16 fkt, u8 op, ...`
+  (plugin `src/hud.h`, `send()`; IDEmu `idemu/most.py`, `MostMessage`). IDEmu does not forward the type to HMIEmu.
+
+## 4. How the unit takes terminal calls (image unless marked)
+
+Two routes into the same HMI.
+
+| | control channel (what a plain MOST sender uses) | batch route (function 0x300 Set) |
+|---|---|---|
+| entry | MOST wrapper's function table for 82/0 at 0x007CAE20 (FBlock table 0x007C93EC) | handler 0x0044D216 -> batch parser 0x0044E802 |
+| what happens | every drawing method's StartResult / StartResultAck is a 13-instruction stub that answers ErrorAck 0x41 (0x0044C2F4, 0x0044C312 for 0x200 ...); only C01, C02, 0x300 and C05 have real handlers | the parser reads records `{FktID << 4 \| OpType u16, length u16, data}` (record at most 400 bytes, whole Set at most 1000) and pushes each with 0x00140864 into the HMI queue |
+| the HMI | not reached | queue dispatcher 0x00140958 (woken by signal 0x249) calls the callbacks registered in the table at 0x00A2B4A0 (count, then `{callback u32, FktID u16, FBlock u8}`; registration function 0x0014065C): 33 entries for 82/0 and 52/0, e.g. 0x226 / 0x227 / 0x229, 0xC04 .. 0xC06, 0x203, 0x204, 0x20E, 0x210, 0x220 with their own callbacks and 0x200, 0x201, 0x203, 0x218 .. 0x21E, 0x220, 0x22B, 0xC07 .. 0xC09 with 0x0013AEF5 -> 0x0013AF10 |
+| answers | the stubs' 0x41 | the HMI's ResultAck / AbortAck go to the sender remembered at 0x0080F668 through the packetizer (0x0044DC2A, 0x0044DA74: 8 tries 2 s apart); AbortAck of a failed CreateInstance uses the ordinary allocator and does appear on the control channel |
+
+- The **packetizer** (reviewer's reading of the head unit's MOST library, `isCtrlMsg` true for types 0 and 4): transmission type 4 bundles calls into records and flushes them by a timer; on the cluster the
+  bundle arrives at 0x0043E390, which hands FBlock 0x82 / function 0x300 to 0x0044D252 and the same parser 0x0044E802. So a 0x300 Set on the control channel is an equivalent inlet (guess for the real car's exact framing; run for ours).
+  The cluster answers through the packet channel (a TelID 9 frame built at 0x00430352); our MOST interface-chip stand-in has no receiver for it, so **ResultAcks are not seen**.
+- **Message size**: the board's MediaLB engine cuts every message to the channel's page, **64 bytes on the control channel** (`boards/qemu/minidig.c`, `mlb_rx_pump`; pages 0x40 apart), so one Set carries at most
+  **50 data bytes** (the port message header is 14). Delivering a longer message over several pages was tried: the driver then took only the first two pages. A long batch must be sent as several short Sets.
+- **CreateInstance** (HMI routine 0x0013B07E -> 0x0013BB22, name lookup 0x0013B766): data `{index u16, 01, 01, encoding byte, name}`, encoding 1 = single byte characters (ASCII, what the F54 layout of
+  `hudterm` sends), anything else = UTF-16BE; the name is compared (UTF-16) with the instance names in the image (0x00603E6A .. 0x0060408F: `TopFrame`, `1.GuidingIcon`, `ComingStreet`, `Distance`, `Unit`, `Bargraph`, ...: the
+  plugin's "frames 1-3" set) and gives a **fixed handle per name** (`TopFrame` = 1; checked by hand). Handles are at most 0x37.
+- **Tables**: 24 bytes per handle, `{handle, count, 12, 12, 2, 1}` initialised; instrument display 0x008E0418, HUD 0x008E0958, "shadow" tables 0x008E1030 / 0x008E1570 used while signal **0xD2 == 1** (a state of the HUD frame
+  module, set around 0x00129898; guess: 1 = not drawn). The target display of a call comes from signal **0x267** (0 instrument display, 1 HUD; 0x219, 0x21B, 0x21C and 0x220 go to both) in 0x0013B0F2.
+  AddPolygon handler 0x0013B204 (data `{handle u16, item u16, kind, count, x y ...}`, big-endian 16 bit points).
+- The HMI keeps the last record it handled at 0x008E0E98 (fblock, instance, FktID, op, length, data from +8).
+
+## 5. The experiment that worked (run)
+
+Unit: `hmiemu run mini-digital` **without** `HMIEMU_MINI_HUD`; `HMIEMU_MINI_CFG='40:01,44:04'`; `HMIEMU_MINI_LINK='?1910,+1500,1720:1d,+1500,1a1d:0004'` (terminal 15 on once the HMI has started, the
+KombiSelection = navigation); the head unit stand-in attached at once (`hmiemu/dev/minidig_hud.py`, the unit asks the registry only while it starts). Then the plugin's whole F54 set-up and a polygon as short Sets:
+
+    python3 hmiemu/dev/minidig_hud.py --work <work folder> --dialect f54 --gap 1.2 --settle 26 \
+        $(python3 hmiemu/dev/minidig_batch.py setup show:1,2,3,4,5,6 'poly:5:40,66 60,6 80,66 60,48') wait:60000
+
+(27 Sets). Result read from the stopped unit (`hmiemu/dev/minidig_call.py 42352a --mem 8e0418:c0 --mem 8e0e98:40`, with `hmiemu/dev/minidig_sigget.py d2 267`): the instrument display's table shows count 1 for the handles 5, 6 and 7, and the record
+at 0x008E0E98 is `FktID 0x21D, op 6, handle 5, kind 3, 4 points (40,66) (60,6) (80,66) (60,48)`: exactly what was sent.
+
+## 6. The missing last mile: the navigation widget does not draw (run + image)
+
+- The instrument display's navigation widget (`Hmi::Widgets::Navi2D` / `NaviBase2D`, scene `ki_2d_Navi`; init 0x000B9838 registers callbacks for the signals 0x26F, 0x5A and 0x253 on its object at 0x00840AC0) is created. Its draw function
+  **0x000B98D8** (reads the records fifteen times through the getter 0x0013AED0; the HUD's uses 0x0013AEE2) **never ran** in the traced runs (`-dfilter 0xb9800..0xb9d00 -d exec`).
+- What the HMI's statecharts require (decoded by the PiP agent's tools, section 9): `Logic_Navi` goes Off -> On.Invisible when `TS_Navi_Switch` is **KI**, `WS_Navi` has **Navi_Enable** (evNavi_Enable, signal 0x3A4) and **Navi_On** (evNavi_On, signal 0x283) and the vehicle state
+  has **terminal 15 on** (`TS_VSGen ... T15`); Invisible -> Visible goes through `Navi_LastShow` (internal event 6583, from `RM_Bottom ... RMBottom_Drive ... RM ... Navi`). Also `TS_KombiSelection ... KS_Navi_Enable` (KombiSelection signal 5 = 0x0400 with coding byte 40 bit 0) and the guidance state
+  (signals 0x27A, 0x27B, 0x27C, HMI internal).
+- Set by hand (`minidig_sigset.py`: 0x3A4, 0x283, 0x24C, 0x27A = 1, 0x27B = 2, 0x27C = 0x0C) with terminal 15 on and the Sets sent: **no change of the picture**. Not known: which of the chain's conditions was missing (the signals read back right: 0xD2 = 0, 0x267 = 0, signal 5 = 0x0400, 0x27A = 1 when the CFF answer was given).
+- **The chain, decoded afterwards by the PiP agent (image, not yet shown by one clean run).** Everything holds at the moment of the trigger; the last condition to arrive fires it:
+  - `TS_Navi_Switch` = KI (the initial state; lost only by `evNaviParentHUD_Enable`, signal 0x260 = 1, the HUD target).
+  - `WS_Navi` Availability = Navi_Enable (signal 0x3A4) and OnOff = Navi_On (signal 0x283).
+  - Terminal state `T_30B_R_15_On ... T15`; the link message `1720:1d` reaches it.
+  - Triggers: `evNavi_Enable`, `evNavi_On`, `evKS_NaviEnable` (signal 0x27E = 1) and `evBase_T15TimerExpired` (rescues a late T15). Then `WS_Navi` Activity = Active, and `RM_Bottom` Drive `RM` Idle -> Navi needs **every other Activity region Inactive**
+    (ISA, FesL, CbsR, Cc, KIL, Sba, TeM, eDrive menu; with KIL active the list wins). That raises `Navi_LastHide` -> `Navi_LastShow`, `Navi_Invisible` -> `Navi_Visible`, `WS_Navi` Visibility Hide -> Show, action 270 `HmiNavi_ReqShow` (scene `ki_2d_Navi`).
+    At the dump with T15 on, no HUD and no terminal commands all those regions were Inactive.
+  - 0x3A4, 0x283 and 0x24C are **not fed by link messages**; the HMI derives them: 0x3A4 = (0x27A == 1) and (signal 0x186 >= 2) and (0x146 == 1), computed by 0x00136021 (74 inputs, lags by tens of seconds);
+    0x283 = (0x27A == 1) and an item flag [1], [0x0B] or [0x10] of the instrument display's item table 0x008D3BF4 (signal 0x26F), computed by 0x001318FE **only after terminal commands** (SetVisibility 0x0013185A, SwitchVisibility 0x001317A8, init 0x00131AEE), not when 0x27A changes;
+    0x24C (0x00131A54) needs 0x27A == 1, flag [1] and flag [9] / [0xA] with items of handle 9 / 10.
+  - 0x27A / 0x260 come from the evaluator 0x0013BCE8: cluster target needs signal 5 and 0x8400 == 0x0400 and coding byte 40 bit 0; HUD wins with signal 4 and 0x4010 == 0x4010, byte 42 bit 1 and byte 44 bit 2; the CFF target byte is always 1, the mode is signal 0x267 (0 = instrument display -> 0x27A = 1);
+    0xD2 == 1 blocks the CFF request; 0xBE and 0xBF (52/0 available) must be 1.
+- **Why setting the signals by hand did nothing (the agent's reading):** 0x283 is recomputed only when SetVisibility(1, 0x0B or 0x10) arrives with 0x27A already 1. If 0x27A turns 1 after the SetVisibility, 0x283 stays 0. Runs: with the Sets sent before the CFF answer the records reached the tables (flags [1], [0x10], [0x39] = 1) but 0x27A stayed 0;
+  with 0x27A forced to 1 by hand, 0x3A4 was 1 only after about 68 s and `WS_Navi` stayed OnOff = Off; with the CFF answered and handles set afterwards `cluster.png` changed only at start-up (T15), but no state was read, so this does not show whether the chain fired. No run has shown `Navi_Visible` or `HmiNavi_ReqShow` yet (host load 8 to 13, the 52/0 registry step failed in most attempts).
+- **Next test:** after the CFF answer and with T15 on, resend SetVisibility for handles 1, 0x0B and 0x10 (record `20460003000101` = SetVisibility(handle 1, visible 1), as `set:300:20460003000101`), again once signal 0x3A4 reads 1; read `WS_Navi`, `Logic_Navi` and signal 0x283 afterwards (`minidig_sigget.py`), then `cluster.png`.
+  The scene draws only if items exist: send the polygon / text Sets of section 5 as well.
+
+## 7. PiP and the video path (run + image)
+
+- The "capture" module is Freescale's **VPU library with a VP8 decoder** (`vpu_lib.c`, `dec_vp8.c`); no CSI camera path (the second port answers signal 0x137 = 0xFF because the layout function returns 3).
+  The unit's own VP8 clips (container 6692: six clips, 336 x 144, 99 / 74 pictures, the MINI logo animation) are what it plays: the board's VPU model (`boards/qemu/minidig.c`, store from `MINIDIG_VPUFRAMES`; `HMIEMU_MINI_VIDEO=1` builds the store from the unit's
+  clips with ffmpeg) decodes them.
+- **The HMI asks for the video itself** when it sees the bus wake-up (link message `171d:01` -> signal 0x123) and the driver's door (`1a02:01` -> signal 0x90 -> `evVs_FatOpen`) with terminal 15 **off**: it sets signals 0x13A and 0x13C (statechart actions 783 and 404). Recipe:
+  `HMIEMU_MINI_LINK='?1910,+3000,171d:01,+3000,1a02:01'`, no `HMIEMU_MINI_HUD`. The application then runs the decoder (VPU commands 0, 15, 1, 4, 100 x 3, 2), sets 0x137 = 1, 0x134 once per picture (frame index) and 0x137 = 0 at the end. **Do not stop the unit with a debugger**:
+  a pause stalls the decoder after command 4.
+- Published at start-up: signal 0x136 = the decoder's four frame buffers (physical 0x116F1000, 0x117FD000, 0x11909000, 0x11A15000, YUV 4:2:0, 336 x 144), 0x135 = four capture buffers at 0x02F00000 + n x 0x10C000 (1152 x 480 x 2).
+- Not drawn: `TS_CS.TransitionAnim` is already in `CS_Still` when the video starts, the `PiPWelcome` node is not used, and `vivrender` / `vivgl` have no YUV texture support (they would be needed even when it draws).
+- Navigation PiP: HMI request 0x138 = 1 (statechart action 1383) has no consumer; `PIPControl` / `PiPTimer` / `evNaviPiPStatus_*` cannot be driven to a picture on this variant. Not worth more time unless a head unit stream path is found.
+
+## 8. "Other planes" (image)
+
+The function processor can draw into pixel planes of 360 x 480, 480 x 240, 219 x 437 and 15 x 15 (table 0x0080F060; mailbox reader 0x00413980, dispatcher 0x00413198, ids 0x66 .. 0x77: fill 0x00422994, pixel 0x00422A5E, line
+0x00422AC8, plane image 0x00422B40; init 0x0042280A; state word 0x0080F0D4). **Never executed in any run**; nothing in the image calls the mailbox reader directly and no link message that feeds it was found (0x2100 .. 0x2104, 0x1000 and 0x1001 with a
+test record were tried: no acknowledgement). 219 x 437 is the size of a half-round part: a lead for the two side parts of the real cluster ([mini-digital.md](mini-digital.md) section 8.1), not followed.
+
+## 9. Tools and switches (all developer tools; `HMIEMU_DEV_GDB=<port>` starts QEMU's debugger port)
+
+| tool | use |
+|---|---|
+| `hmiemu/dev/minidig_hud.py` | head unit stand-in on the MOST port: registry answers, 82/0 calls (`create:`, `set:<fkt>:<hex>`, `scan:`, `stat:`), prints the unit's messages; `set:300:<hex>` plays a batch |
+| `hmiemu/dev/minidig_batch.py` | packs `hudterm` steps into Sets of at most 50 bytes, prints the `set:300:` arguments (new) |
+| `hmiemu/dev/minidig_sigset.py` | sets HMI signals by hand (`--wait` boot time, `--log SECONDS ADDR...` logs hits of code addresses: after an injection it crashes QEMU in about one run of three) |
+| `hmiemu/dev/minidig_sigget.py` | reads HMI signals (new; the unit is stopped in the wrapper loop 0x0041E308, only there the application's addresses read right) |
+| `hmiemu/dev/minidig_call.py` | calls an application function by hand, `--mem ADDR:LEN`, `--poke ADDR:HEX`, addresses `sp-N` below the stack pointer for a scratch buffer (new) |
+| `INIC_SCF0=0,1,2,..` | `hmiemu/ports/inic.py`: the flags byte SCF0 of the messages for FBlock 0x82, one value after the other (tried 0 .. 7: no effect) |
+| `HMIEMU_MINI_HUD`, `HMIEMU_MINI_CFG='<i>:<hex>,..'`, `HMIEMU_MINI_LINK='..'`, `HMIEMU_MINI_VIDEO=1`, `HMIEMU_DEV_QEMU_ARGS` | recipe switches (see the module docstring in `hmiemu/families/mini_digital/recipe.py`); `-d exec` needs a **wide** `-dfilter lo..hi` (a few KB), narrow ranges with `cpu` logged nothing |
+| statechart decoder (PiP agent) | `sm.py`, `sm2.py` (`python3 sm2.py <action>`; transitions pickled from the image), `nav.py "<state substring>"` (the transitions into and out of a state, used for section 6): HMI statechart engine loop 0x0014CAB0, event table 0x00644364, transitions 0x00638044 and 0x0060A93A, action table 0x0067A1D8, active-state vector 0x00824554, 2901 state names from 0x004761ACE. Not part of the repository |
+
+## 10. Lessons for running the emulation
+
+- The unit's registry start-up is flaky (it stalls after two or three FBlocks) and gets worse on a loaded machine: retry; attach the stand-in at once; its first messages after "asks the registry" need traffic from the head unit side.
+- Never start a run while an earlier harness is still taking snapshots; delete stale fifos of the previous run; `pkill` only your own processes (other agents' emulators run on the same machine; use a pattern with your work folder).
+- A stopped unit (debugger) changes timing: the decoder stalls, the link may break. Breakpoint logging crashes QEMU about one run in three.
+- Replies from the HMI come late (the packetizer's retry, 8 x 2 s) and a backlog of unanswered calls from the wrapper's own queue (ProcessingAck / 0x41 repeated once a second) hides them: do not mix direct calls (`create:`) and batches in one run.
+
+## 11. Open items, in the order to work on them
+
+1. **Make the navigation widget draw** (section 6): the chain is decoded; run the order "T15, CFF answer, SetVisibility again, polygons" on a quiet machine and read `WS_Navi` / `Logic_Navi` / signal 0x283 after it; verify with `cluster.png`; then check the draw function 0x000B98D8 and visibility (0x204 / 0x20E on the handles).
+2. **See the answers** (ResultAck): log 0x0044DC2A; give the interface-chip stand-in a packet-channel receiver (FIFO 1) or read the TelID 9 frames; needed for ImageGetSize (C04) and CreateInstance results, which the plugin's learner expects.
+3. **The real head unit's path**: carry IDEmu's transmission type to HMIEmu (`MostMessage.ttype`), map type 4 messages for FBlock 0x82 into 0x300 Sets of at most 50 bytes (the board's page), run the plugin (or the reporter's fork with `hud_tx` 4) through IDEmu against this unit.
+4. Welcome video: `HMIEMU_MINI_WELCOME` switch (the link messages of section 7), then the state `TS_CS` -> `WelPiP_Anim` and a YUV texture path in the renderer. Low priority.
+5. The planes (section 8) and the half-round side parts.
+
+## 12. Result (evening): the guidance draws (run)
+
+**Drawn by the unit itself, from MOST alone**: street, distance, unit and the manoeuvre arrow in the lower part of the instrument display (the dial opens at the bottom for it). No signal or event set by hand.
+
+Recipe (one run, about 200 s):
+
+    HMIEMU_MINI_CFG='40:01,44:04' HMIEMU_MINI_LINK='?1910,+1500,1720:1d,+1500,1a1d:0004' hmiemu run mini-digital
+    python3 hmiemu/dev/minidig_hud.py --work <work folder> --dialect f54 --gap 1.2 --settle 20 \
+        $(python3 hmiemu/dev/minidig_batch.py setup) wait:30000 \
+        $(python3 hmiemu/dev/minidig_batch.py show:1,2,3,4,5 text:2:Hauptstrasse text:3:250 text:4:m clear:6 'poly:6:45,62 60,18 75,62 60,50' raw:20e:00050006) wait:150000
+
+What was wrong before (each found in a run):
+
+- **Handles.** This unit's fixed handles are `TopFrame` 1, `ComingStreet` 2, `Distance` 3, `Unit` 4, `1.GuidingIcon` 5, `2.GuidingIcon` 6, the decreasing arrows 7 and 8, lane guidance 9 and 10 (the plugin's 6WA profile; the widget's handle map is the table at 0x005C0D93, read by 0x000B9C92: handles 2, 3, 4 share the text node, 5 .. 10 are picture nodes, 14 and 15 two more).
+- **The picture is a double buffer.** Handles 5 and 6 are the guiding icon's two buffers: polygons go into the hidden one, then **SwitchVisibility 0x20E `[hide u16][show u16]`** shows it. SetVisibility on both and a polygon on the visible one drew nothing. Points lie in the box (35,15)-(85,65) (the plugin's MINI box).
+- **Polygon kinds** (AddPolygon's fifth byte, 0x0013C298): 2 becomes item type 1, 3 becomes item type 2 (the plugin's filled polygon); every other kind is stored as type 0 and never drawn. (Item types 4 and 5 come from the one-point form, 0x0013C226.)
+- **Order.** The Sets of the set-up may come before the unit's CFF request; the visibility, text, polygon and switch Sets must come after the CFF answer (signal 0x27A = 1), because the HMI works out 0x283 only then (section 6). With that order the signals read 0x27A = 1, 0x283 = 1, 0x3A4 = 1 and the statechart is in `Navi_Visible`, `WS_Navi ... Navi_Show`, `RM_Bottom ... RM.Navi` without help.
+- The statechart alone can be checked without MOST: the events `evNavi_Enable`, `evNavi_On`, `evKS_NaviEnable` posted by hand (0x00144F74) with terminal 15 on give the same states and the empty navigation scene (the dial opened at the bottom).
+- The registry start-up is still flaky: when the unit does not subscribe 52/0 276 and D10 and send the CFF request within about 45 s, start again.
+
+Developer switches added to the host renderer for this (`hmiemu/run/vivgl.py`): the draw log's resolve lines carry source, destination and window; `HMIEMU_DEV_DRAWLOG_BYTES` (how much of a texture the log's "non-zero" figure looks at); `HMIEMU_DEV_DUMPRES=<folder>` (source surface and texture of every resolve into a texture, colour and alpha). A run's GPU stream kept with `HMIEMU_DEV_KEEPSPOOL` replays in under a second: `cat <pieces> > t.gpu3d; python3 hmiemu/run/vivrender.py t.gpu3d <out> --gpu`.
+
+### 12.1 Picture-in-picture: settled, by comparison with the G30 High (image)
+
+| | G30 High (`IC_HIGH-BO`) | MINI digital (`IC_MID-G3_5`, 6690 v008) |
+|---|---|---|
+| video input service | `Service.VideoCapture\VideoCapture.c` ("Opening Video Capture...", "Cannot init capture for the hardware layout %d!"), programs IPU1 CSI and channel 0 | **absent**: no such strings, no code that writes a CSI or channel 0 register |
+| the two "video ports" | - | both are VP8 clip players on the VPU (0x0040608C; clip tables 0x0077151E = 0x10, 0x11, 0x13 .. 0x16 for port 0, 0x00771516 = zeros for port 1). Port 1 is not a camera port; the HMI wrapper only ever passes port 0 (0x0041F8CC, 0x0041F8E2) |
+| HMI widgets | `PiP`, `PiPNavi`, `PiPNaviHUD`, `PiPWelcome`; `HmiNavi_GS3_PiP_Show`, `Logic_NaviHgPIP_HUD`, `HmiAppletRicDisplaySink` with the frame header checks | only `PiP` and `PiPWelcome` (the welcome clip); no `PiPNavi*`, no GS3 PiP request, no frame header reader |
+| the PiP request in the statechart | driven by guiding step 3 | `TS_Navi_GuidingLevel` is a leftover: action 1383 (signal 0x138 = 1, plus a 3 s timer) hangs on internal event 7400, **which no transition raises** (the engine takes internal events only from transitions' raise lists, 0x0014C99C has no other caller); `evNavi_GS_*` have no transitions at all; nothing in the application subscribes 0x138 |
+| hardware layout | data word at 0x00922000, 2 or more | a constant 3 in the code (0x004233F8) |
+
+Forced in a run: layout patched to 2, port 1 opened with parameter 2 and switched on by hand: the unit answers video error (signal 0x137 = 0xFF) and touches no IPU capture register. So there is nothing to enable by coding, ignition state or a forced link: **this software has no head unit video input**. The head unit's pictures for this cluster come over MOST (drawing calls as above; the 52/0 CFF request `[target] 00 5E 00 B8 03` asks for 94 x 184 pictures of format 3, the format of the bitmap call C05).
+
+### 12.2 Open after this
+
+1. IDEmu's plugin through the bridge: carry the transmission type, map type 4 calls for FBlock 0x82 into 0x300 Sets of at most 50 bytes (item 3 of section 11), so the real plugin draws here.
+2. The answers (ResultAck) on the packet channel; the flaky registry start.
+
+### 12.3 The one video path the unit has: the clip player's picture on the display (run)
+
+Asked: can a video layer be forced on instead. There is no second (video link) layer to show; the unit's only video is the VP8 clip player, and **its picture does reach the display**:
+
+- With the welcome recipe (`HMIEMU_MINI_VIDEO=1`, `HMIEMU_MINI_LINK='?1910,+3000,171d:01,+3000,1a02:01'`, no terminal 15) the HMI is in the welcome scene while the clip plays (`Scene_Manager ... Welcome`, `WS_Wlc ... Wlc_Show`, `RM_Wlc ... RM.Welcome`, `TS_VideoControl ... VideoStart_Received`), but `TS_CS ... TransitionAnim` is in `VC_Auto_Still_and_Charge`, and the video animation `WelPiP_Anim` (internal event 2745, action 209) starts only from `TransitionAnim.init`.
+- One event posted by hand before the clip starts, `evCurrSpeed_Disp_Kl_0` (puts `TS_CS` back to `init`; link `'?1910,+3000,171d:01,+30000,1a02:01'`, the event at about 22 s), and the HMI **draws the video**: 646 draws of four 336 x 144 textures of format 14 (packed YUV 4:2:2), one per decoder frame buffer, changing with the frame index (signal 0x134), as a 330 x 144 rectangle in the middle of the instrument display (rows 164 to 308). What the stand-in's start sequence should send so that `TS_CS` is in `init` by itself is not found.
+- **The pictures reach the textures through the GPU's YUV 4:2:0 tiler** (found by reading the recorded GPU stream): for every decoded picture the driver loads the resolve engine's states 0x1678 = 1 (enable), 0x167C = height << 16 | width (144, 336), 0x1680 / 0x1688 / 0x1690 = the Y, U and V planes of the decoder's frame buffer (strides at 0x1684 / 0x168C / 0x1694), 0x1698 = the texture (stride 0x2A0 at 0x169C) and starts a resolve. The board model had no tiler, so the textures stayed empty; `boards/qemu/minidig.c` now carries it out (`gpu_tile420`, planar 4:2:0 into packed Y U Y V; `MINIDIG_TILELOG=1` logs each job) and both renderers decode texture formats 14 and 15 and leave a tiler job's resolve alone. **Run: the MINI logo animation plays in the instrument display** (641 tiler jobs for the 99 pictures' redraws).
+- `PiP` is the HMI's video picture widget class (frame buffer list, frame index signal, size; one texture per buffer); `PiPWelcome` (method table at 0x005CB92C: buffer lists 0x135 / 0x136, frame index 0x134, 336 x 144) is the only widget built on it in this software.
+- Building the board: the developer's private QEMU tree must be built in its own `build` folder; a build folder cloned from another tree keeps that tree as its source and compiles its older board file (it happened here: the folder was set aside and the tree built anew).
+- **A picture from outside in the widget (run, emulation only).** `MINIDIG_VPUINPUT=<file>` (developers, `boards/qemu/minidig.c`): the video unit model delivers raw planar 4:2:0 pictures of the clip's size from that file instead of the clip's own (picture n of the clip gets picture n of the file; the file is read anew for every picture, so another program may replace it while the clip plays). With 99 pictures made from a head unit screenshot (`ffmpeg -loop 1 -i <picture> -vf scale=336:144,vflip -frames:v 99 -pix_fmt yuv420p -f rawvideo <file>`) the head unit's screen shows in the instrument display's video rectangle. **The widget draws its textures bottom-up** (the unit's own clips are stored upside down), hence the `vflip`. The clip's length still bounds it: 99 pictures, then the video ends.
+- What this path can carry: clips stored in the unit's own flash (ids 0x10, 0x11, 0x13 .. 0x16 of container 6692). It has no live source, so it is not a way for a head unit's picture; for that the unit has only the MOST drawing calls.

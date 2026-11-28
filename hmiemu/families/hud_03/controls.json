@@ -1,0 +1,195 @@
+{
+  "family": "hud-03",
+  "schema": 1,
+  "buses": [
+    {
+      "name": "k-can",
+      "port": "can",
+      "bitrate": 500000,
+      "note": "the body CAN of the F-series; the unit has one CAN controller (receive objects for 20 identifiers and two that take everything from 0x400 up)"
+    }
+  ],
+  "checksums": {
+    "bmw-crc8": {
+      "kind": "crc8",
+      "polynomial": "0x1D",
+      "reflected": false,
+      "final_xor": "0x00",
+      "description": "Start the register at 0, feed the message's data identifier low byte first, then its high byte, then the message's bytes from byte 1 to the last; the register is the checksum, written into byte 0."
+    }
+  },
+  "messages": [
+    {
+      "name": "network_management_510",
+      "label": "Body controller network management",
+      "bus": "k-can",
+      "id": "510",
+      "length": 8,
+      "cycle_ms": 100,
+      "init": "0000000000000010",
+      "fields": [],
+      "note": "Another node's network-management frame (any identifier 0x500..0x5FF) wakes the unit: it then sends its own (0x53D). Its contents were not needed."
+    },
+    {
+      "name": "terminal_12F",
+      "label": "Terminal status",
+      "bus": "k-can",
+      "id": "12F",
+      "length": 8,
+      "cycle_ms": 100,
+      "init": "00808ADDF1013006",
+      "fields": [
+        {
+          "name": "terminal_status",
+          "start_bit": 16,
+          "length": 4,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 15,
+          "values": {
+            "10": "terminal 15 on (vehicle state 4 in the firmware)"
+          },
+          "note": "byte 2 low four bits, mapped by the firmware to its vehicle state: 6, 7 -> 2; 8, 9 -> 3; 10 -> 4; 11..13 -> 5; else 1. The HUD's switch-on logic wants state 4 or more. Only 10 was used in runs"
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x0044"
+      },
+      "note": "The unit takes this message into its state without a checksum check; with it the unit also sends 0x213 and 0x5BD. The meaning of the fields was not checked against this unit."
+    },
+    {
+      "name": "speed_1A1",
+      "label": "Vehicle speed",
+      "bus": "k-can",
+      "id": "1A1",
+      "length": 5,
+      "cycle_ms": 20,
+      "init": "00C0000091",
+      "fields": [
+        {
+          "name": "speed",
+          "start_bit": 16,
+          "length": 16,
+          "byte_order": "little",
+          "factor": 0.015625,
+          "offset": 0,
+          "unit": "km/h",
+          "min": 0,
+          "max": 400
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x00A9"
+      },
+      "note": "Received by the unit (a receive object for 1A1 exists); no output was seen to follow from it."
+    },
+    {
+      "name": "dimming_202",
+      "label": "Dimming (instrument lighting)",
+      "bus": "k-can",
+      "id": "202",
+      "length": 2,
+      "cycle_ms": 1000,
+      "init": "00FF",
+      "fields": [
+        {
+          "name": "dimming",
+          "start_bit": 0,
+          "length": 8,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 255,
+          "note": "byte 0 is stored by the unit and turned into a derived brightness value in its RAM (0x20 gives 0x32, 0x80 gives 0x82, 0xFD gives 0xEA); the backlight output did not follow in any run"
+        }
+      ],
+      "note": "The second byte was FF in the runs; its meaning is not known."
+    }
+  ],
+  "signals": [
+    {
+      "name": "ignition",
+      "label": "Ignition",
+      "kind": "enum",
+      "states": {
+        "on": {
+          "send": [
+            {
+              "message": "network_management_510"
+            },
+            {
+              "message": "terminal_12F",
+              "fields": {
+                "terminal_status": 10
+              }
+            }
+          ],
+          "note": "the F-series cluster takes its terminal state from 12F; the network management 510 runs beside it"
+        },
+        "off": {
+          "send": [],
+          "note": "nothing is sent: the unit's network times out (not observed in the emulation)"
+        }
+      },
+      "verified": false
+    },
+    {
+      "name": "speed",
+      "label": "Speed",
+      "kind": "number",
+      "unit": "km/h",
+      "min": 0,
+      "max": 260,
+      "message": "speed_1A1",
+      "field": "speed",
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": false
+    },
+    {
+      "name": "dimming",
+      "label": "Dimming",
+      "kind": "number",
+      "unit": "raw",
+      "min": 0,
+      "max": 255,
+      "message": "dimming_202",
+      "field": "dimming",
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": false
+    }
+  ],
+  "not_available": {
+    "rpm": "the unit has no receive object for 0F3, where the F-series cluster takes its engine speed from",
+    "gear": "the unit has no receive object for the selector lever",
+    "guidance": "the unit has no MOST and no HUD terminal; the cluster draws the HUD picture"
+  }
+}

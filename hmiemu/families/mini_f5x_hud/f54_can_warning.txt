@@ -1,0 +1,7 @@
+# F-series vehicle state: terminal 15 on, 50 km/h.  1 ms = 50000 ticks
+510=0000000000000010/5000000
+12F=00808ADDF1013006/5000000+30000!a1!k44      # terminals, 100 ms
+1A1=00C0800C91/1000000+50000!a1!kA9            # speed, 20 ms: 0x0C80 / 64 = 50 km/h
+287=050A000001/10000000+70000            # speed limit info: no passing + 50 km/h (ECE), 200 ms
+289=000050500A104206/10000000+90000!a1!k48   # cruise display: mode 4
+33B=000008000000/10000000+110000!a1!k6B

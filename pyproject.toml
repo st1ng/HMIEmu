@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hmiemu"
+version = "0.1.0"
+description = "Runs instrument cluster and head-up display firmware from your own PSdZ data and shows what it draws"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+# unicorn: the ARM / MIPS runners and the NAND builder; capstone: disassembly in the runners and analysis helpers;
+# pillow and numpy: the renderers and the picture-in-picture test card
+unicorn = ["unicorn"]
+capstone = ["capstone"]
+pillow = ["pillow", "numpy"]
+all = ["unicorn", "capstone", "pillow", "numpy"]
+test = ["pytest"]
+
+[project.scripts]
+hmiemu = "hmiemu.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["hmiemu*"]
+
+[tool.setuptools.package-data]
+hmiemu = ["families/*/*.sh", "families/*/*.txt", "setup/*.c", "run/*.c", "run/*.java"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

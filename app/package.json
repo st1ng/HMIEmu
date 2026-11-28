@@ -1,0 +1,15 @@
+{
+  "name": "hmiemu-app",
+  "version": "0.1.0",
+  "description": "Desktop front end for HMIEmu",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "start:mock": "HMIEMU_CORE='node app/mock/hmiemu_mock.js' electron .",
+    "test": "node --test test/ports.test.js test/controls.test.js test/cyclic.test.js test/raw.test.js"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "family": "mini-digital",
+  "schema": 1,
+  "buses": [],
+  "checksums": {},
+  "messages": [],
+  "signals": [],
+  "not_available": {
+    "ignition": "the function processor is not joined: a stand-in plays it on the link (configuration and ready messages only), so the run has no CAN port",
+    "speed": "the function processor is not joined: a stand-in plays it on the link (configuration and ready messages only), so the run has no CAN port",
+    "rpm": "the function processor is not joined: a stand-in plays it on the link (configuration and ready messages only), so the run has no CAN port",
+    "gear": "the function processor is not joined: a stand-in plays it on the link (configuration and ready messages only), so the run has no CAN port"
+  },
+  "guidance": {
+    "transport": "most",
+    "source": "100",
+    "fblock": "82",
+    "instance": "0",
+    "names": "cic",
+    "dialect": "f54",
+    "registry": [
+      "52.0",
+      "5.0",
+      "cd.1",
+      "d1.2"
+    ],
+    "handles": {
+      "frame": "01",
+      "street": "02",
+      "distance": "03",
+      "unit": "04",
+      "arrow": "05",
+      "bar": "16"
+    },
+    "arrow_area": [
+      35,
+      15,
+      85,
+      65
+    ],
+    "gap_ms": 200,
+    "update_ms": 2000,
+    "note": "the MOST network of this cluster: the head unit's own HUD terminal calls (FBlock 82, instance 0) go to the MOST port unchanged (`bridge idemu mini-digital --raw-most --most-network`); the network master (0x100) and the central registry answers are played here, nothing is drawn from this side (docs/families/mini-digital.md section 7.2)"
+  }
+}

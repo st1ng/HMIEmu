@@ -1,0 +1,377 @@
+{
+  "family": "bmw-6wb",
+  "schema": 1,
+  "buses": [
+    {
+      "name": "k-can",
+      "port": "can",
+      "bitrate": 500000,
+      "note": "one bus read by both processors: the function processor and the graphics unit's own CAN controller (3FD, 0F3)"
+    }
+  ],
+  "checksums": {
+    "bmw-crc8": {
+      "kind": "crc8",
+      "polynomial": "0x1D",
+      "reflected": false,
+      "final_xor": "0x00",
+      "description": "Start the register at 0, feed the message's data identifier low byte first, then its high byte, then the message's bytes from byte 1 to the last; the register is the checksum, written into byte 0."
+    }
+  },
+  "messages": [
+    {
+      "name": "network_management_510",
+      "label": "Body controller network management",
+      "bus": "k-can",
+      "id": "510",
+      "length": 8,
+      "cycle_ms": 100,
+      "init": "0000000000000010",
+      "fields": [],
+      "note": "The body controller's network management frame; with 12F it wakes the unit. Its other contents were not needed in the lab runs."
+    },
+    {
+      "name": "terminal_12F",
+      "label": "Terminal status",
+      "bus": "k-can",
+      "id": "12F",
+      "length": 8,
+      "cycle_ms": 100,
+      "init": "00808ADDF1013006",
+      "fields": [
+        {
+          "name": "terminal_status",
+          "start_bit": 16,
+          "length": 4,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 15,
+          "values": {
+            "10": "terminal 15 on (vehicle state 4 in the firmware)"
+          },
+          "note": "byte 2 low four bits, mapped by the firmware to its vehicle state: 6, 7 -> 2; 8, 9 -> 3; 10 -> 4; 11..13 -> 5; else 1. The HUD's switch-on logic wants state 4 or more. Only 10 was used in runs"
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x0044"
+      },
+      "note": "Byte 2 high four bits = 8 (the lab files send 8A). The firmware does not check this message's checksum; it is sent anyway, as in the lab files."
+    },
+    {
+      "name": "speed_1A1",
+      "label": "Vehicle speed",
+      "bus": "k-can",
+      "id": "1A1",
+      "length": 5,
+      "cycle_ms": 20,
+      "init": "00C0000091",
+      "fields": [
+        {
+          "name": "speed",
+          "start_bit": 16,
+          "length": 16,
+          "byte_order": "little",
+          "factor": 0.015625,
+          "offset": 0,
+          "unit": "km/h",
+          "min": 0,
+          "max": 400
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x00A9"
+      },
+      "note": "Bytes 2..3 little endian, km/h times 64; byte 1 high four bits C, byte 4 = 91. Taken unchecked by the firmware; the checksum is sent as in the lab files."
+    },
+    {
+      "name": "engine_0F3",
+      "label": "Engine data",
+      "bus": "k-can",
+      "id": "0F3",
+      "length": 8,
+      "cycle_ms": 20,
+      "init": "0000000000000000",
+      "fields": [
+        {
+          "name": "rpm",
+          "start_bit": 12,
+          "length": 12,
+          "byte_order": "little",
+          "factor": 10,
+          "offset": 0,
+          "unit": "1/min",
+          "min": 0,
+          "max": 12000,
+          "note": "0xFFF = not valid"
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x00A6"
+      }
+    },
+    {
+      "name": "gear_3FD",
+      "label": "Gear display",
+      "bus": "k-can",
+      "id": "3FD",
+      "length": 5,
+      "cycle_ms": 20,
+      "init": "00008000FF",
+      "fields": [
+        {
+          "name": "lever",
+          "start_bit": 16,
+          "length": 8,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 255,
+          "values": {
+            "32": "P",
+            "64": "R",
+            "96": "N",
+            "128": "D",
+            "129": "DS"
+          },
+          "note": "byte 2: 0x20 P, 0x40 R, 0x60 N, 0x80 D, 0x81 DS"
+        }
+      ],
+      "counter": {
+        "start_bit": 8,
+        "length": 4,
+        "min": 0,
+        "max": 14
+      },
+      "checksum": {
+        "algorithm": "bmw-crc8",
+        "byte": 0,
+        "data_id": "0x0039"
+      },
+      "note": "Read by the function processor and by the graphics unit's own CAN controller, which cross-checks it against 0F3."
+    },
+    {
+      "name": "driving_mode_3A7",
+      "label": "Driving-mode switch",
+      "bus": "k-can",
+      "id": "3A7",
+      "length": 8,
+      "cycle_ms": 200,
+      "init": "0000000000000000",
+      "fields": [
+        {
+          "name": "mode",
+          "start_bit": 32,
+          "length": 4,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 15,
+          "values": {
+            "0": "comfort",
+            "4": "SPORT",
+            "5": "SPORT+",
+            "7": "ECO PRO+"
+          }
+        }
+      ],
+      "note": "The gear logic wants this message present; without it the gear key falls back to 0."
+    }
+  ],
+  "signals": [
+    {
+      "name": "ignition",
+      "label": "Ignition",
+      "kind": "enum",
+      "states": {
+        "on": {
+          "send": [
+            {
+              "message": "network_management_510"
+            },
+            {
+              "message": "terminal_12F",
+              "fields": {
+                "terminal_status": 10
+              }
+            }
+          ],
+          "note": "the F-series cluster takes its terminal state from 12F; the network management 510 runs beside it"
+        },
+        "off": {
+          "send": [],
+          "note": "nothing is sent: the unit's network times out (not observed in the emulation)"
+        }
+      },
+      "verified": true
+    },
+    {
+      "name": "speed",
+      "label": "Speed",
+      "kind": "number",
+      "unit": "km/h",
+      "min": 0,
+      "max": 260,
+      "message": "speed_1A1",
+      "field": "speed",
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "name": "rpm",
+      "label": "Engine speed",
+      "kind": "number",
+      "unit": "1/min",
+      "min": 0,
+      "max": 7000,
+      "message": "engine_0F3",
+      "field": "rpm",
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": false,
+      "note": "the tachometer moves only with HUD_POKE=@6000000,31f84=00 (blank memories keep it switched off; docs/families/bmw-6wb.md section 7.2)"
+    },
+    {
+      "name": "gear",
+      "label": "Gear",
+      "kind": "enum",
+      "states": {
+        "P": {
+          "send": [
+            {
+              "message": "gear_3FD",
+              "fields": {
+                "lever": 32
+              }
+            },
+            {
+              "message": "driving_mode_3A7"
+            }
+          ]
+        },
+        "R": {
+          "send": [
+            {
+              "message": "gear_3FD",
+              "fields": {
+                "lever": 64
+              }
+            },
+            {
+              "message": "driving_mode_3A7"
+            }
+          ]
+        },
+        "N": {
+          "send": [
+            {
+              "message": "gear_3FD",
+              "fields": {
+                "lever": 96
+              }
+            },
+            {
+              "message": "driving_mode_3A7"
+            }
+          ]
+        },
+        "D": {
+          "send": [
+            {
+              "message": "gear_3FD",
+              "fields": {
+                "lever": 128
+              }
+            },
+            {
+              "message": "driving_mode_3A7"
+            }
+          ]
+        },
+        "DS": {
+          "send": [
+            {
+              "message": "gear_3FD",
+              "fields": {
+                "lever": 129
+              }
+            },
+            {
+              "message": "driving_mode_3A7"
+            }
+          ]
+        }
+      },
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": true,
+      "note": "lever position in 3FD byte 2 (with 3A7 present); drawn as P R N D DS in the window under the tachometer when the gear display type says automatic gearbox: run bmw-6wb holds it in RAM (docs/families/bmw-6wb.md section 5, block 0x2837C), and the gear indicator's safety check with HUD_HASH_HALF (section 7.4). Blank, the unit is a manual gearbox and shows the shift recommendation from the 0F3 gear fields instead"
+    }
+  ],
+  "guidance": {
+    "transport": "most",
+    "source": "100",
+    "fblock": "82",
+    "instance": "0",
+    "names": "cic",
+    "registry": [
+      "52.0"
+    ],
+    "handles": {
+      "frame": "01",
+      "street": "02",
+      "distance": "03",
+      "unit": "04",
+      "arrow": "05",
+      "bar": "16"
+    },
+    "arrow_box": [
+      126,
+      77
+    ],
+    "gap_ms": 100,
+    "update_ms": 1000,
+    "note": "the HUD terminal (FBlock 82, instance 0, the first name set) on the HUD: street, distance, unit, distance bar and a filled arrow; the probe is the network master (address 0x100) and the navigation (registry 52/00, the answer to 52/CFF); the run supplies the interface chip's network-on (docs/families/bmw-6wb.md section 8)"
+  },
+  "not_available": {}
+}

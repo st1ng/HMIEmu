@@ -1,0 +1,4 @@
+# F-series vehicle state: terminal 15 on, 120 km/h.  1 ms = 50000 ticks
+510=0000000000000010/5000000
+12F=00808ADDF1013006/5000000+30000!a1!k44      # terminals, 100 ms
+1A1=00C0001E91/1000000+50000!a1!kA9            # speed, 20 ms: 0x0C80 / 64 = 120 km/h
