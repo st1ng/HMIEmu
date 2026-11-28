@@ -169,7 +169,7 @@ def main(args):
         if err: return ev.done(False, err)
         most_port = (pp.get('most') or {}).get('port')
         if not most_port: return ev.done(False, '%s announces no MOST port: --raw-most needs a family with one (mini-f5x-hud, bmw-6wb)' % fam)
-        if most_net_on and not controls.get('guidance'): return ev.done(False, '%s has no MOST network settings (the guidance section of its controls file)' % fam)
+        if most_net_on and (not controls.get('guidance') or controls['guidance'].get('transport', 'most') != 'most'): return ev.done(False, '%s has no MOST network settings (the guidance section of its controls file)' % fam)
     gate = ric = sender = sink = feed = tap = decoder = None
     if args.video_source == 'aa-cluster': args.video = True
     if args.video: args.guidance = True
@@ -354,8 +354,8 @@ def main(args):
                 for e in sink.on_readable(r, time.time()):
                     if e[0] == 'subscribed': ev.emit('video', state='subscribed', text='subscribed to the display sink')
                     elif e[0] == 'request':
-                        feed.request(e[1]); ev.emit('video', state='requested', text='the cluster asks for a picture', selection=e[1], width=e[2], height=e[3])
-                        if decoder: decoder.set_size(*pip_picture.SIZES[feed.plane])
+                        feed.request(e[1], e[2], e[3]); ev.emit('video', state='requested', text='the cluster asks for a picture', selection=e[1], width=e[2], height=e[3])
+                        if decoder: decoder.set_size(*feed.size)
                     elif e[0] == 'lost': ev.emit('video', state='waiting', text=e[1])
             elif sender is not None and r is sender: guidance_events(sender.on_readable(time.time()))
         if forward and ric.state == 'open' and not fwd_ok and client.sock is not None and now >= fwd_next:

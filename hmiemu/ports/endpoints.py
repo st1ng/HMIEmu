@@ -61,6 +61,7 @@ class CanFileBridge:
         self.bus = bus; self.ev = events; self.sock = udp_socket(); self.peer = None
         self.fin = None; self.fout_name = None; self.fout = None; self.pos = 0; self.last_ev = {}; self.rx = 0; self.tx = 0; self.pending = None
         self.ids_tx = set()
+        self.forward = None                  # called with every datagram that arrives (a run that hands the bus on to another run: hud-03 and its cluster)
 
     def attach_pending(self):
         """the unit sleeps: frames are kept until attach() and counted (the first one wakes the unit)"""
@@ -71,7 +72,7 @@ class CanFileBridge:
         self.fin = open(prefix + '.in', 'a'); self.fout_name = prefix + '.out'; self.fout = None; self.pos = 0
         self.ids_tx = set()
         if keep_pending:
-            for line in self.pending: self.fin.write(line)
+            for line in self.pending or []: self.fin.write(line)         # (None when the unit did not sleep: no wake-up frame was kept)
             self.fin.flush()
         self.pending = []
 
@@ -86,6 +87,7 @@ class CanFileBridge:
             except BlockingIOError: return
             self.peer = a; f = unpack_can(d)
             if f is None: continue
+            if self.forward: self.forward(d)
             ident, ext, data = f; line = '%x %s\n' % (ident, data.hex())
             if self.fin is None:
                 if self.pending is not None: self.pending = (self.pending + [line])[-64:]; self.rx += 1

@@ -224,9 +224,14 @@
       85,
       65
     ],
-    "gap_ms": 200,
+    "gap_ms": 1500,
     "update_ms": 2000,
-    "note": "the HUD terminal (FBlock 82, instance 0, the first name set) in the HUD: street, distance, unit, distance bar and a filled arrow in the picture box (35,15)-(85,65); calls laid out as the F54 checks them (dialect f54: CreateInstance with a trailing u16, the bar value as i32 and 02, polygon kind 3); the probe is the network master (0x100) and the navigation (registry 52/00, the answer to 52/CFF). Needs the HUD coding (run_live.sh sets it with LIVE=1); docs/families/mini-f5x-hud.md section 8.5"
+    "note": "the HUD terminal (FBlock 82, instance 0, the first name set) in the HUD: street, distance, unit, distance bar and a filled arrow in the picture box (35,15)-(85,65); calls laid out as the F54 checks them (dialect f54: CreateInstance with a trailing u16, the bar value as i32 and 02, polygon kind 3); the probe is the network master (0x100) and the navigation (registry 52/00, the answer to 52/CFF). Needs the HUD coding (run_live.sh sets it with LIVE=1); docs/families/mini-f5x-hud.md section 8.5",
+    "status": {
+      "276": "01",
+      "d10": "000000000000000000"
+    },
+    "status_note": "the Status the navigation (FBlock 52, instance 0) gives to the properties the cluster subscribes to after the registry (function 001 Set with the FktID list): 276 = guidance active (one byte), D10 (nine bytes, content not known: zeros). The cluster asked three times in the first 45 s of its time without an answer and the HUD stayed on the speed"
   },
   "not_available": {
     "gear": "3FD (gear, data identifier 39) feeds the gear sections, but its values on this family are not verified"

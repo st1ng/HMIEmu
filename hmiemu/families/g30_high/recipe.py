@@ -182,6 +182,31 @@ def dev_kpatch(r, img):
     return out
 
 
+HMI_VA_OFFSET = 0x8FF0000                  # the HMI's virtual address = offset in the graphics unit's RAM image (full.bin) minus this
+
+
+def dev_gpatch(r, img):
+    """developers only (never used by the app): patches of a copy of the graphics unit's RAM image for this run.
+    HMIEMU_DEV_GPATCH="<hex HMI virtual address>:<hex bytes> ..." writes bytes (the HMI's data tables, for example its statechart);
+    HMIEMU_DEV_NAVI_BOTH=1 keeps the statechart's navigation switch at "instrument display" for good, so that the head-up display's navigation and the
+    instrument display's own guidance panel are both on (statechart.py; docs/families/g30-high.md, section 7.6). The HMI itself never allows both."""
+    p = os.environ.get('HMIEMU_DEV_GPATCH'); both = os.environ.get('HMIEMU_DEV_NAVI_BOTH') == '1'
+    if not p and not both: return img
+    out = os.path.join(r.rd, 'full_dev.bin')
+    if os.path.exists(out): os.remove(out)
+    if subprocess.run(['cp', '-c', img, out], capture_output=True).returncode != 0: shutil.copyfile(img, out)
+    with open(out, 'r+b') as f:
+        for q in (p or '').split():
+            a, h = q.split(':'); f.seek(int(a, 16) + HMI_VA_OFFSET); f.write(bytes.fromhex(h))
+        if both:
+            from . import statechart
+            try: patches = statechart.navi_both_patches(open(img, 'rb').read())
+            except ValueError as e:
+                patches = []; sys.stderr.write('HMIEMU_DEV_NAVI_BOTH ignored: %s\n' % e)
+            for at, word in patches: f.seek(at); f.write(struct.pack('<H', word))
+    return out
+
+
 def kss_argv(r):
     return [r.qemu, '-M', 'minikss', '-display', 'none', '-monitor', 'none', '-serial', 'none',
             '-device', 'loader,file=%s,addr=0x1000000,force-raw=on' % dev_kpatch(r, os.path.join(r.dir, 'k_image.bin')),
@@ -189,7 +214,9 @@ def kss_argv(r):
             # the function processor's time follows the instructions it executes (4 ns each), not the host's clock: when the host
             # holds the emulation up, the firmware's 1 ms tick would else fall behind its free-running counter and its
             # task-rate supervision (watchdog manager) resets the unit - the link then stops and the picture freezes
-            '-icount', 'shift=2,sleep=on']
+            '-icount', 'shift=2,sleep=on'] + (
+        # developers: QEMU's debugger port of the function processor for hmiemu/run/qgdb.py
+        ['-gdb', 'tcp::%d' % int(os.environ['HMIEMU_DEV_KGDB'])] if os.environ.get('HMIEMU_DEV_KGDB') else [])
 
 
 def gss_env(r):
@@ -206,7 +233,7 @@ def gss_argv(r):
     D = r.dir
     a = [r.qemu, '-M', 'minidig', '-smp', '1', '-m', '1G', '-display', 'none', '-monitor', 'none',
          '-serial', 'file:' + os.path.join(r.rd, 'q_ser0.txt'), '-serial', 'file:' + os.path.join(r.rd, 'q_ser1.txt'),
-         '-device', 'loader,file=%s,addr=0x10800000,force-raw=on' % os.path.join(D, 'full.bin'),
+         '-device', 'loader,file=%s,addr=0x10800000,force-raw=on' % dev_gpatch(r, os.path.join(D, 'full.bin')),
          '-device', 'loader,file=%s,addr=0x10000100,force-raw=on' % os.path.join(D, 'atags.bin'),
          '-device', 'loader,file=%s,addr=0x08320000,force-raw=on' % os.path.join(D, 'nor.bin'),
          '-device', 'loader,file=%s,addr=0x10000000,force-raw=on' % os.path.join(D, 'qstub.bin'),

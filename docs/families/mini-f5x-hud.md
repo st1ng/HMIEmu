@@ -382,7 +382,7 @@ them changes:
   word at 0x3D77D8 from a system status (0x4E7A78, not identified; the state of the MOST network is the likely source); the request
   mask is kept at 0x3D7ADC and bit 0 is raised at 0x3D6D68, in the routine that sends a block of connection data, which only
   happens once the MOST side is up;
-- the navigation texts are enabled by the byte at section offset **0x23C** = 1. It is computed on the FR side at 0xBCC6C from stored
+- the navigation texts were enabled in the lab runs by the byte at section offset **0x23C** = 1 (in the MOST runs of 8.5 and 9 the byte stays 0 in every frame while the texts are drawn: it is not an input of that flow). It is computed on the FR side at 0xBCC6C from stored
   setting word 1 (0x2AD5E, bits 1, 3 and 0x4000), coding (block 0x32402 byte 4 bit 1 and the HUD bit), the status byte 0x2A530 and a
   **manoeuvre distance with unit** (0x29700 value 1..9999, 0x29702 unit 0..8; setter 0x5CE16, reached through 0x5A8C2 and 0x55A78)
   whose change starts a display time. Where that distance comes from on the car (a link frame from the ARM side fed by the MOST
@@ -471,7 +471,7 @@ mode, bargraph type and range), shows TopFrame, street, distance, unit, Bargraph
 the 6WB's probe with the arrow in the F54's picture box (35,15)-(85,65).
 
 **The two FR-side stand-ins of 8.1 are no longer needed**: with the network up and the navigation answered, request bit 0 of link message
-0x0C and the text field at 0x23C come by themselves. Only the HUD coding is held. Checked (`FR=c ARM=qemu LIVE=1 run_live.sh - <tag>
+0x0C comes by itself (the text field at 0x23C stays 0 and is not needed). Only the HUD coding is held. Checked (`FR=c ARM=qemu LIVE=1 run_live.sh - <tag>
 1700000000 <ms>`, `probe` ignition on, speed 80, guidance; the HUD content texture 036BA000 at the end): with the lab's three pokes
 "Ringstrasse 250 m", left arrow, bar; with the coding only "Hauptstrasse 60 m", right arrow, the bar nearly empty; with the script's
 defaults and 25 s of virtual time "Ringstrasse 60 m", left arrow, bar. One run of 16.5 s with the defaults ended with only the speed in the
@@ -498,6 +498,19 @@ running on the machine), 9 cluster and 28 HUD pictures; the run stopped with all
 call every 200 ms and a route step every 2 s (its calls still wait in the stand-in when the run is slower than real time).
 
 ## 9. State today
+
+**Unit versions.** Two addresses of the run depend on the versions of the units, `recipe.FR_VERSIONS` / `ARM_VERSIONS` (the run takes those of the versions the set-up recorded in `setup.json`, `adapt_env`):
+
+| unit | version | what | address |
+|---|---|---|---|
+| 23cb (FR) | 010_003_000 | HUD coding byte (byte 2 of the third coding block), `HUD_POKE` | 0x32404 |
+| 23cb (FR) | 010_006_001 | the same: the coding blocks moved up by 0x94 (pointer table entries 0x323C0, 0x32416, 0x32496, ...; read from RAM after the start-up) | 0x32498 |
+| 23c8 (ARM) | 010_002_000 | MediaLB interrupt routine's wrapper (calls the driver's handler 0x4ADF44) | 0x4AD390 |
+| 23c8 (ARM) | 010_005_001 | the same wrapper (found by the shape of the handler and of the wrapper, file offset - 0xB0000) | 0x4ADA78 |
+
+The older versions come with PSdZ `data_swi`, the newer with 4.59.40; a set-up with other versions warns. What changed in the two firmware images, function by function, is in [mini-f5x-hud-versions.md](mini-f5x-hud-versions.md). **With 4.59.40's units and these addresses** the MOST stack comes up (a run of 290 s: "MediaLB: 2384 messages
+sent by the firmware, 1850 delivered, interrupt routine called 1760 times", before: one message), the HUD is coded and shows the speed, and the probe's guidance session opens (`probe mini-f5x-hud guidance`: the cluster
+asks the registry, then the navigation). **The older versions draw the guidance, the newer do not.** `run` with the older units (23cb 010_003_000, 23c8 010_002_000, 23cc 010_002_000, 23ca 010_000_003), `probe` ignition on, speed 80 and `probe guidance --direction right --street Sample --distance 1.4km` (a run of 200 s, 78 s of virtual time) gives the HUD the speed "81", the street "Sample", "1.4 km", the right arrow and the distance bar; the HUD's display lists grow from 54 s of virtual time (the guidance fades in). With the newer units the same run (112 s of virtual time) leaves the HUD at the speed: the link traffic, the display model, the terminal's messages, the layout gate and the "HUD selection on" event are the same in both runs, and the difference is inside the HMI's rebuilt state machine ([mini-f5x-hud-versions.md](mini-f5x-hud-versions.md) section 6). The set-up says so (`recipe.KNOWN_LIMITS`); a PSdZ data folder with the older units gives guidance.
 
 Works:
 - FR side runs through its start-up, restarts, and normal operation, with the two serial memories; transmits its cluster messages.

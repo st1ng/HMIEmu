@@ -23,7 +23,7 @@ Options:
 With --gpu the whole G30 trace (13,471 draws) takes about 2 s instead of minutes.
 
 Known limits: no depth or stencil test (reported when a draw asks for one), no mip levels (level 0 is used), no anti-
-aliasing, loops in shaders are not supported, compressed textures are shown as grey.
+aliasing, loops in shaders are not supported (subroutines are: `call` and `ret`), compressed textures are shown as grey.
 """
 import struct, sys, os, zlib
 import numpy as np
@@ -94,12 +94,61 @@ def target(imm, start):
     return imm + start if imm < start else imm
 
 
+DONE = 1 << 30            # a `skip` value past every instruction: the rest of the program (or of a subroutine) is not carried out
+MAX_SUB = 512             # a subroutine without a `ret` within this many instructions is refused
+
+
+class Code:
+    """the decoded instructions by their number, read when asked for: a program's own range is start..end, but a `call` leaves it (the
+    subroutines lie after the last instruction of the program)"""
+    def __init__(s, get): s.get = get; s.d = {}
+    def __getitem__(s, pc):
+        if pc not in s.d: s.d[pc] = s.get(pc)
+        return s.d[pc]
+
+
+def sub_end(code, first):
+    """the last instruction of the subroutine that starts at `first`: its last `ret` that no forward branch of the subroutine jumps over"""
+    far = first
+    for pc in range(first, first + MAX_SUB):
+        i = code[pc]
+        if i['op'] == 0x16: far = max(far, target(i['imm'], 0))
+        if i['op'] == 0x15 and pc >= far: return pc
+    raise SystemExit('subroutine at %d has no end within %d instructions' % (first, MAX_SUB))
+
+
+def reach(code, start, end, seen=None):
+    """every instruction number a program start..end can carry out, the subroutines it calls included, sorted (what a cache of
+    translated programs has to compare)"""
+    base = start if seen is None else 0          # the targets of the program's own range count from its start, a subroutine's are absolute
+    seen = set() if seen is None else seen
+    for pc in range(start, end + 1):
+        if pc in seen: continue
+        seen.add(pc); i = code[pc]
+        if i['op'] == 0x14:
+            t = target(i['imm'], base)
+            if t not in seen: reach(code, t, sub_end(code, t), seen)
+    return sorted(seen)
+
+
 def run_shader(code, start, end, temps, uni, tex=None, kill=None):
     """code: list of decoded instructions (index = pc); temps: (N, 64, 4) float32; uni(reg) -> 4 floats; tex(id, uv) -> (N,4)"""
     n = temps.shape[0]; skip = np.zeros(n, np.int32); pc = start; areg = np.zeros((n, 4), np.int64); rows = np.arange(n)
+    stack = []                      # calls under way: (instruction to go on with, the caller's skip, the last instruction of the caller's range)
     with np.errstate(all='ignore'):
         while pc <= end:
             i = code[pc]; op = i['op']; act = skip <= pc
+            if op == 0x14:          # call: the rows that are not skipped run the subroutine, the others pass over it
+                if act.any():
+                    t = target(i['imm'], start if not stack else 0)
+                    if len(stack) > 8: raise SystemExit('calls nested too deep at %d' % pc)
+                    stack.append((pc + 1, skip, end)); skip = np.where(act, 0, DONE).astype(np.int32); pc = t; end = sub_end(code, t)
+                    continue
+                pc += 1; continue
+            if op == 0x15:          # ret: back to the caller; outside a subroutine the program ends
+                skip = np.where(act, DONE, skip).astype(np.int32)
+                if stack and (pc == end or (skip == DONE).all()): pc, skip, end = stack.pop(); continue
+                pc += 1; continue
             def src(k):
                 s = i['src'][k]
                 if not s['use']: return np.zeros((n, 4), np.float32)
@@ -141,7 +190,7 @@ def run_shader(code, start, end, temps, uni, tex=None, kill=None):
             elif op == 0x27: r = np.sign(A())
             elif op == 7 or op == 8: r = np.zeros((n, 4), np.float32)
             elif op == 0x16:
-                tgt = target(i['imm'], start)
+                tgt = target(i['imm'], start if not stack else 0)
                 if tgt <= pc: raise SystemExit('backward branch at %d (loop) not supported' % pc)
                 c = cond(i['cond'], A(), B())[:, 0] if i['cond'] & 15 else np.ones(n, bool)
                 skip = np.where(act & c, tgt, skip)
@@ -387,13 +436,14 @@ class Gpu:
         ptype, idx, temps = geo; vmax = temps.shape[0]
         vr = s.S(0x85C); vstart = vr & 0xFFFF; vend = vr >> 16                # first and last instruction
         pr = s.S(0x101C); pstart = pr & 0xFFFF; pend = pr >> 16
-        vcode = {pc: s.shader(pc) for pc in range(vstart, vend + 1)}; pcode = {pc: s.shader(pc) for pc in range(pstart, pend + 1)}
+        vcode = Code(s.shader); pcode = Code(s.shader)
         if s.opt['dis']:
-            key = tuple(tuple(int(x) for x in s.st[0x3000 + 4 * pc:0x3004 + 4 * pc]) for pc in list(vcode) + list(pcode))
+            vpcs = reach(vcode, vstart, vend); ppcs = reach(pcode, pstart, pend)
+            key = tuple(tuple(int(x) for x in s.st[0x3000 + 4 * pc:0x3004 + 4 * pc]) for pc in vpcs + ppcs)
             if key not in s.seen:
                 s.seen.add(key); print('--- shaders first used by draw %d' % s.ndraw)
-                for pc, i in vcode.items(): print('  vs %3d  %s' % (pc, dis(i)))
-                for pc, i in pcode.items(): print('  ps %3d  %s' % (pc, dis(i)))
+                for pc in vpcs: print('  vs %3d  %s' % (pc, dis(vcode[pc])))
+                for pc in ppcs: print('  ps %3d  %s' % (pc, dis(pcode[pc])))
         run_shader(vcode, vstart, vend, temps, s.uni(0x5000))
         nout = s.S(0x804) & 0xF; outs = [s.S(0x810 + 4 * (k >> 2)) >> 8 * (k & 3) & 0x3F for k in range(max(nout, 1))]
         pos = temps[:, outs[0], :].astype(np.float64); var = temps[:, outs[1:], :] if len(outs) > 1 else np.zeros((vmax, 0, 4), np.float32)

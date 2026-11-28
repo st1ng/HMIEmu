@@ -80,7 +80,7 @@ def test_describe_can():
 
 def test_registry_entry():
     f = registry.by_id('hud-03')
-    assert f['displays'] == [] and f['ports'] == ['power', 'can'] and f['support'] == 'partial'
+    assert f['displays'] == ['hud'] and f['ports'] == ['power', 'can'] and f['support'] == 'partial'      # the HUD picture is the companion cluster's
     for n in ('HUD-03-HUD-F07_LL', 'HUD-03-HUD-F12_F13_LL_FC', 'HUD-03-HUD-F25_LL'):
         assert registry.match(n)['id'] == 'hud-03'
     assert registry.match('HUD-HX_SLP3D-HUD') is None and registry.other_note('HUD-03-X') == ''
@@ -88,7 +88,8 @@ def test_registry_entry():
 
 def test_recipe_facts():
     assert recipe.FAMILY == 'hud-03' and recipe.BASE == '40000' and recipe.IMAGE == '0705.bin'
-    assert set(recipe.OUTPUTS) == {'0705.bin', 'eeprom.bin'} and recipe.DISPLAYS == {}
+    assert set(recipe.OUTPUTS) == {'0705.bin', 'eeprom.bin'} and recipe.DISPLAYS == {(512, 128): 'hud'}
+    assert recipe.COMPANION['family'] == 'bmw-f3x-6wa'
     assert recipe.FR_ENV['HUD_EE_PORT'] == 'f' and recipe.FR_ENV['HUD_EE_ABITS'] == '10' and recipe.FR_ENV['HUD_EE_WBITS'] == '16'
     assert hud03.WATCHED.split(',')[0] == '19-19'
 
@@ -111,4 +112,34 @@ def test_setup_creates_a_blank_eeprom_and_keeps_an_existing_one(tmp_path):
 def test_controls_file_is_ours_and_valid():
     j = json.load(open(os.path.join(os.path.dirname(recipe.__file__), 'controls.json')))
     assert j['family'] == 'hud-03' and {m['name'] for m in j['messages']} >= {'network_management_510', 'terminal_12F', 'dimming_202'}
-    assert {'rpm', 'gear', 'guidance'} <= set(j['not_available']) and all(s['verified'] is False for s in j['signals'])
+    assert {'rpm', 'gear', 'guidance'} <= set(j['not_available']) and 'guidance' not in j      # the 6WA cluster beside it has no MOST and all(s['verified'] is False for s in j['signals'])
+
+
+def test_companion_frames_become_the_huds_pictures_and_its_most_port_is_announced(tmp_path):
+    """hud-03 shows its cluster's HUD pictures as its own and announces the cluster's MOST port for the guidance probe"""
+    import io, json as _json, os as _os
+    from hmiemu.run.hud03 import Hud03Run
+
+    class Ev:
+        def __init__(self): self.out = []
+        def emit(self, name, **kw): self.out.append((name, kw))
+        def log(self, t): self.out.append(('log', t))
+        def state(self, *a): pass
+
+    r = Hud03Run.__new__(Hud03Run)
+    r.ev = Ev(); r.frames = 0; r.extra_ports = {}; r.rd = str(tmp_path); r.fam = 'hud-03'
+    import socket
+    class P:
+        def __init__(self, fd): self.stdout = type('S', (), {'fileno': lambda s: fd})()
+    rfd, wfd = _os.pipe(); _os.set_blocking(rfd, False)
+    r.comp = dict(p=P(rfd), buf=b'', port=None, sock=socket.socket(socket.AF_INET, socket.SOCK_DGRAM), fam='bmw-6wb')
+    announced = []
+    r.announce = lambda: announced.append(dict(r.extra_ports))
+    _os.write(wfd, (_json.dumps(dict(event='ports', can=[dict(bus='k-can', port=5555)], most=dict(kind='udp', port=6666))) + '\n' +
+                    _json.dumps(dict(event='frame', display='cluster', n=1, width=1280, height=480, path='/x/c.png')) + '\n' +
+                    _json.dumps(dict(event='frame', display='hud', n=7, width=480, height=240, path='/x/h.png')) + '\n').encode())
+    r.poll_companion()
+    assert r.comp['port'] == 5555 and announced == [dict(most=dict(kind='udp', port=6666))]
+    frames = [kw for n, kw in r.ev.out if n == 'frame']
+    assert frames == [dict(display='hud', n=1, width=480, height=240, path='/x/h.png')]            # only the HUD, numbered by this run
+    r.comp['sock'].close()

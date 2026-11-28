@@ -1,5 +1,6 @@
 # work folders (firmware, images, runs: never in the repository)
 /work/
+/toyota/
 .hmiemu/
 *.bin
 *.img

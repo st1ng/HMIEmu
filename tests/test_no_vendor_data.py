@@ -24,7 +24,7 @@ BAD_EXT = {'.bin', '.img', '.raw', '.rom', '.hex', '.srec', '.s19', '.pcap', '.p
 JSON_OK = {'app/package.json': 'the app\'s own npm manifest', 'app/package-lock.json': 'npm lock file'}
 # the families' controls (docs/CONTROLS.md): our own description of how a sender drives the bus, checked by tests/test_run_ports.py
 JSON_OK.update({'hmiemu/families/%s/controls.json' % f: 'controls of the family, our own facts (docs/CONTROLS.md)'
-                for f in ('g30_high', 'g30_mid', 'mini_digital', 'mini_f5x_hud', 'bmw_f3x_6wa', 'bmw_6wb', 'g_basis_g45', 'hud_03', 'rr_bo')})
+                for f in ('g30_high', 'g30_mid', 'mini_digital', 'mini_f5x_hud', 'bmw_f3x_6wa', 'bmw_6wb', 'g_basis_g45', 'hud_03', 'rr_bo', 'supra_mid')})
 
 MAX_HEX = 24                                   # hex digits one literal may hold
 # (path, regular expression found on the line, reason)

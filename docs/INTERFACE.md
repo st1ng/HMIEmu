@@ -50,6 +50,7 @@ Work folder: `~/.hmiemu/` by default (`--work DIR` or `HMIEMU_WORK`). Per family
 | `g30-mid` | G-series "IC Mid Evo" |
 | `g30-high` | G-series "IC High" with HUD |
 | `rr-bo` | Rolls-Royce G-series cluster `IC_RR-BO` (the IC High platform) |
+| `supra-mid` | Toyota GR Supra cluster `IC_MID-BO_G4` (the IC High platform; chassis J29, series S18T) |
 | `g-basis-g45` | G-series basic cluster `IC_B-G4_5` ("GEN4.5 Basis"; series S15A and S18A) |
 | `hud-03` | the separate head-up display control unit `HUD-03` of the F07, F10, F11, F12, F13 and F25 (one FR processor; it draws no picture) |
 | `bmw-i8` | BMW i8 full digital cluster `KOMBI-FPK_BO02` (Fujitsu Emerald graphics SoC; not running a picture yet, support `none`) |
@@ -88,6 +89,13 @@ section 7; `name` is null for a code HMIEmu has no name for; the list can be emp
 
 Runs the install steps of missing requirements. Progress lines `{"event":"progress","step":2,"of":5,"text":"..."}`, log lines
 `{"event":"log","text":"..."}`, then `{"event":"done","ok":true}` or `{"event":"done","ok":false,"error":"..."}`.
+
+Downloads come only from the pinned official host over https, with the certificate checked and the file's checksum compared to the pinned one. A Python without root certificates (the python.org
+installers for macOS ship without them) is handled without switching the check off: the download is tried with the Python's own roots, then with `certifi` or the system's CA file, then with `curl`,
+which uses the operating system's certificates. If none works the error says to run `Install Certificates.command` or install `certifi`.
+
+Python packages (unicorn, numpy, Pillow, capstone) go only into the private environment `<work>/tools/venv`, never into the Python that started HMIEmu. So `setup`, `run`, `probe` and `bridge` run
+again under that Python when it exists (or under `HMIEMU_PYTHON`, the one `doctor` checks), with the same arguments; `scan`, `doctor`, `install` and `controls` stay in the Python that started them.
 
 ### `setup <family> --psdz <folder> [--variant name]`
 
@@ -141,19 +149,24 @@ The unit starts as on a bench with only the supply connected: `run` feeds nothin
 text says what the unit is waiting for (for example "waiting for bus wake-up"). A power `off` ends the emulators (`state`
 `stopped`, text "supply off"); `on` starts them again. A child process that ends by itself gives `state` `stopped` with the reason.
 Developer switch, never used by the app: `HMIEMU_RUN_LIMIT=<seconds>` ends a run after that time.
+Developer switch of the guidance gate (`probe ... guidance`, `bridge ... --guidance`): `HMIEMU_DEV_SOMEIPLOG=<file>` gets a line for every SOME/IP message the gate passes. Developer switches of `g30-high`, `rr-bo` and `supra-mid`, never used by the app: `HMIEMU_DEV_KGDB=<port>` opens QEMU's debugger port on the function processor (as `HMIEMU_DEV_GDB` does on the graphics unit), `HMIEMU_DEV_GPATCH="<hex HMI virtual address>:<hex bytes> ..."` changes a copy of the graphics unit's RAM image for the run, and
+`HMIEMU_DEV_NAVI_BOTH=1` changes the HMI's statechart tables in that copy so that the head-up display's navigation and the instrument display's own guidance panel are on together (the HMI
+keeps them apart otherwise; docs/families/g30-high.md, section 7.6).
 
 ### `controls <family>`
 
 Prints the family's controls (`hmiemu/families/<family>/controls.json`): how an outside sender produces ignition, speed, engine
 speed and gear on the family's bus. The schema is [CONTROLS.md](CONTROLS.md). With `--json` one line.
 
-### `probe <family> <what> [values] [--for S] [--port N] [--period MS]`
+### `probe <family> <what> [values] [--for S] [--port N] [--period MS] [--direction right|left|straight] [--street TEXT] [--distance TEXT] [--target cluster|hud]`
 
 An outside sender that uses only the announced ports of a running instance: `ignition on|off`, `speed <km/h>`, `rpm <n>`,
 `gear <P|R|N|D|...>`, `can <hex id> <hex data>`, `guidance`; held cyclically until SIGTERM or `--for`. With `--json`:
 `{"event":"sent",...}` per message, `{"event":"probe",...}` and `done`. `guidance` uses the MOST port where the family's controls have a
-`guidance` section (`--port` is then the MOST port) and reports `{"event":"guidance","state":"waiting|network|session|manoeuvre","text":...}`.
-See [CONTROLS.md](CONTROLS.md), section 2.
+`guidance` section of transport `most` (`--port` is then the MOST port), or the SOME/IP port with transport `someip` (`g30-mid`, `g30-high`: a session on service B006 and the
+external guidance writer, as `bridge livi --guidance` uses it; without the writer the command ends with `done` `ok` false and says how to get it), and reports
+`{"event":"guidance","state":"waiting|network|session|manoeuvre|shown|cleared|failed","text":...}`. Without options it drives a demonstration route that counts down; `--direction`,
+`--street` and `--distance` (for example `1.4km` or `300 m`) show one fixed manoeuvre that stands still; `--target hud` (only where the controls' `guidance` has `hud_select`: the MINI digital cluster) first selects the HUD for the navigation (HUDSelection). See [CONTROLS.md](CONTROLS.md), section 2.
 
 ### `bridge livi <family> [--socket PATH] [--ignition] [--guidance] [--video] [--video-source drawn|aa-cluster] [--aa-tap PORT] [--for S] [--port N]`
 

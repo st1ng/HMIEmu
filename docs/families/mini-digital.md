@@ -189,7 +189,7 @@ for this unit; the board written for the same MCU family on [g30-mid.md](g30-mid
 
 | input | state |
 |---|---|
-| CAN | arrives at the function processor (not run); the graphics unit takes values as link messages (speed 1937) |
+| CAN | arrives at the function processor (not run); the graphics unit takes values as link messages (terminal state 1720, speed 1937): the run's **`link` port** (a `can` port whose frame identifier is the link message's, `controls.json`) feeds them to the stand-in, which sends the newest value of each message when it changes and once a second; ignition and speed are controls of the app; the engine speed and the gear have no link message known (the real rev counter is a needle driven by the function processor) |
 | SOME/IP | none: no SOME/IP strings at all; the image has the INTEGRITY TCP/IP stack only |
 | MOST | the graphics unit has NetServices with FBlocks over MediaLB (tasks `Tsk_MOST_Processing`, `Tsk_HmiMostWrp`); the board models the MediaLB (MLB150) and a chip stand-in serves it: the run's **MOST port** (section 7.2) |
 | video | VP8 welcome / goodbye clips are in the NAND content; the i.MX6 video unit is not modelled |
@@ -327,7 +327,7 @@ So what is missing for the PiP in the instrument display is **what makes the HMI
 ## 8. HUD
 
 The image carries a HUD scene (`hud_gen35_3d`, with its own shaders) and the safety layer has frame-buffer servers for the instrument display and for the HUD (`IcFbServer`, `HudFbServer_800x480`,
-`HudFbServer_480x240`). **The unit now draws its HUD in the emulation**: `HMIEMU_MINI_HUD=1 hmiemu run mini-digital` writes `<work>/mini-digital/out/hud.png`, 480 x 240, the speed and its unit
+`HudFbServer_480x240`). **The unit now draws its HUD in the emulation**: `hmiemu run mini-digital` (the HUD is part of the run; `HMIEMU_MINI_HUD=0` runs the unit coded without it; the renderer turns the HUD picture over, top to bottom, `recipe.FLIP_DISPLAYS`, because the unit draws it for the windscreen optics) writes `<work>/mini-digital/out/hud.png`, 480 x 240, the speed and its unit
 (mirrored, as it is made for the windscreen's reflection; the renderer's 800 x 480 size is registered as `hud`, nothing came in it). The chain, found by reading the HMI (event names = position in the HMI's name
 list at 0x00647E84 of the application address space, file offset 0x4757E84 of the RAM image, first name SE_RESET; the HMI's signals are bytes at the pointer table 0x00605AF8, sizes at 0x00606B24, set by the application with 0x0014579A, posted as
 events by the registration table at 0x00ACD500 (signal, event, value; read from the running unit), event post 0x00142668):
@@ -343,7 +343,7 @@ events by the registration table at 0x00ACD500 (signal, event, value; read from 
 | HUD content selection | MOST 82/0 C01 (u16, default 0x7FFF; bit 4 = navigation) | 0x04 -> 0x1FF `evHc_HudSelectionOn`, 0x200 `evHc_HS_NaviOn` (function 0x0012951C) |
 | HUD backlight requests | sent by the unit: 1986 (1 byte, 01 after the HUD status), 1988 | signals 0xF3 / 0xD7 (callbacks 0x0041F56F / 0x0041F5FF) |
 
-The recipe plays this with `HMIEMU_MINI_HUD=1` (configuration bytes 42, 59, 60; 1720:01 and 1723:01 at the start, then, **once the HMI has sent its first output request (message 1910, the stand-in's `?1910` wait), T15 (1720:1d)**, display and HUD status start-up, ready, display on, and the HUD position). The wait matters: with fixed times the HUD stayed dark in about one run of three, the HMI only takes a terminal change that comes after its own start (three runs with the wait: all drew). `HMIEMU_MINI_LINK=<messages>` adds more link messages (`+MS` pause, `IDID:DATA`; speed is 1937, 2 bytes little endian: `+3000,1937:5800` is 88 km/h) and `HMIEMU_MINI_CFG=<index>:<hex>` more
+The recipe plays this by default (configuration bytes 40 bit 0 and 44 bit 2 for the whole instrument display, 42, 59, 60 for the HUD; 1720:01 and 1723:01 at the start, then, **once the HMI has sent its first output request (message 1910, the stand-in's `?1910` wait), T15 (1720:1d)**, display and HUD status start-up, ready, display on, and the HUD position). The wait matters: with fixed times the HUD stayed dark in about one run of three, the HMI only takes a terminal change that comes after its own start (three runs with the wait: all drew). `HMIEMU_MINI_LINK=<messages>` adds more link messages (`+MS` pause, `IDID:DATA`; speed is 1937, 2 bytes little endian: `+3000,1937:5800` is 88 km/h) and `HMIEMU_MINI_CFG=<index>:<hex>` more
 configuration bytes. Developers: `hmiemu/dev/minidig_sigset.py` sets HMI signals by hand through the debugger port; `-dfilter 0x142668..0x14266a -d exec,cpu` in `HMIEMU_DEV_QEMU_ARGS` logs every event post (only the translation blocks QEMU
 enters unchained: not all) and the debugger's stops of a running unit are safe only when it was stopped first (setting breakpoints or watchpoints on a running unit killed QEMU).
 
@@ -397,9 +397,9 @@ Open:
 byte except the NAND image, whose blocks 0, 1 and 6 the firmware rewrites in a run. The units are not in the PSdZ data folders used so far (the 2018 set has none of
 6690..6698); the set-up then stops with the missing unit named.
 
-`run mini-digital` has **the power port and the MOST port**: the function processor's firmware is not joined, so the run plays it with the stand-in `minidig_link.py` (configuration
-2301 all zero, then 1720 and 1723). The stand-in is part of the run recipe, not a control; with it there is no CAN, no speed, no ignition. The picture is the 368 x 480
-centre display (`<work>/mini-digital/out/cluster.png`). The MOST interface chip stand-in runs beside (section 7.2).
+`run mini-digital` has **the power port, the MOST port and the `link` port**: the function processor's firmware is not joined, so the run plays it with the stand-in `minidig_link.py` (the
+configuration 2301 with the coded parts of section 9's recipe, then 1720 and 1723, terminal 15 and the Kombi selection once the HMI is up, the HUD status). What the controls set (ignition: 1720, speed: 1937) comes through
+the `link` port (section 7) and is sent on as link messages. There is no CAN. The pictures are the 368 x 480 centre display (`<work>/mini-digital/out/cluster.png`) and the 480 x 240 HUD (`hud.png`). The MOST interface chip stand-in runs beside (section 7.2).
 
 ## 10. Traps in short
 

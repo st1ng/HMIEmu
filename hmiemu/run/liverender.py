@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""liverender.py <spool dir> <out dir> --display <width>x<height>=<name> ... [--flip] [--gpu] [--interval S] [--raw] [--png-interval S]: the live form of
+"""liverender.py <spool dir> <out dir> --display <width>x<height>=<name> ... [--flip] [--flip-display <name> ...] [--gpu] [--interval S] [--raw] [--png-interval S]: the live form of
 vivrender.py. It carries out the GPU command stream while the emulator records it (pieces written by spool.py), and keeps the
 newest picture of each named display size in <out dir>/<name>.png (written to a temporary name, then renamed, so a reader never
 sees half a file), at most once per --interval seconds per display (default 0.02: 50 a second) and only while one of the writing threads is free (the unit
@@ -101,8 +101,14 @@ class Writer:
         for t in self.ts: t.join()
 
 
+def flip_displays(a):
+    """the names after --flip-display in the arguments"""
+    return {a[i + 1] for i, x in enumerate(a) if x == '--flip-display' and i + 1 < len(a)}
+
+
 def main():
     a = sys.argv[1:]; spool, out = a[0], a[1]; displays = {}; flip = '--flip' in a; gpu = '--gpu' in a; interval = 0.02; raw = '--raw' in a; png_interval = 0.25
+    flip_names = flip_displays(a)                                      # these displays only: the picture is turned over (top to bottom)
     for i, x in enumerate(a):
         if x == '--display':
             wh, name = a[i + 1].split('='); w, h = wh.split('x'); displays[(int(w), int(h))] = name
@@ -158,7 +164,7 @@ def main():
                 rgb = px[..., :3]
             else:
                 rgb = (np.clip(v[..., :3], 0, 1) * 255 + 0.5).astype(np.uint8)
-            if flip: rgb = rgb[::-1]
+            if flip or name in flip_names: rgb = rgb[::-1]
             seen[wh] = v; last_save[wh] = now; count[wh] = count.get(wh, 0) + 1
             writer.put(name, rgb, wh[0], wh[1], count[wh])
 

@@ -7,7 +7,7 @@
  * A tick is a CPU cycle, as in HudRun (an instruction of n cycles takes n ticks). Settings (see HudRun.java for each in full):
  *   HUD_ENTRY, HUD_IRQ_START, HUD_ROM=<lo>-<hi>, HUD_POKE=[@<tick>,]<a>=<b>,..., HUD_POKE_ONCE=@<tick>,<a>=<b>,...
  *   HUD_CAN, HUD_CAN_FILE (schedule "<id>=<hex>/<period>[+<offset>][!a<byte>][!k<data id>]"), HUD_CAN_LIVE=<prefix>, HUD_CAN_GAP
- *   HUD_LINK=<tx base>:<rx base>[:<tx vector>:<rx vector>], HUD_LINK_SOCK=<port>:<from tick>:<ticks a ms>, HUD_LINK_OUT=<file>, HUD_DMA=<vector>
+ *   HUD_LINK=<tx base>:<rx base>[:<tx vector>:<rx vector>], HUD_LINK_SOCK=<port>:<from tick>:<ticks a ms>, HUD_LINK_OUT=<file>, HUD_LINK_INLOG=<file> (developer: the bytes received from the other side), HUD_DMA=<vector>
  *   HUD_SPI=<channel>:<cs port>:<mask>[:<id>[:<address bytes>[:<image>[:<receive vector>[:f]]]]],..., HUD_SPI_EEPROM=1, HUD_SPI_IMAGE
  *   HUD_FRT=<count register>:<vector>[:<ticks a count>], HUD_PIN=<port>:<bit>:<vector>:<period>[:<from>], HUD_IPC=<port>:<from>:<ticks a ms>, HUD_IPC_LAG
  *   HUD_HASH_HALF=<pc>, HUD_NO_DELAY_SKIP=1, HUD_CAN_OBJECTS=1 (developer: list the message objects set up, at the end),
@@ -41,6 +41,7 @@
  * Build: cc -O2 -o frrun frrun.c frcore.c
  */
 #include "frcore.h"
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -386,14 +387,17 @@ static uint8_t *ltx; static uint32_t ltx_n, ltx_cap, ltx_sent; static uint64_t l
 static uint8_t *lin; static uint32_t lin_r, lin_w, lin_cap = 1 << 20;            /* bytes that came from the other side */
 static void ltx_put(uint8_t v) { if (ltx_n == ltx_cap) { ltx_cap = ltx_cap ? ltx_cap * 2 : 65536; ltx = realloc(ltx, ltx_cap); } ltx[ltx_n++] = v; }
 static uint32_t lin_count(void) { return lin_w - lin_r; }
-static void lin_put(uint8_t v) { if (lin_w - lin_r < lin_cap) { lin[lin_w++ & (lin_cap - 1)] = v; } }
+static volatile sig_atomic_t term_req;                                               /* SIGTERM: the run ends with its summary (and the HUD_DUMP) instead of being killed */
+static void on_term(int sig) { (void)sig; term_req = 1; }
+static FILE *lin_log;                                                              /* HUD_LINK_INLOG=<file>: every byte that came from the other side (developer) */
+static void lin_put(uint8_t v) { if (lin_log) { fputc(v, lin_log); } if (lin_w - lin_r < lin_cap) { lin[lin_w++ & (lin_cap - 1)] = v; } }
 static int lin_peek(uint32_t i) { return lin[(lin_r + i) & (lin_cap - 1)]; }
 static int lin_get(void) { return lin_r == lin_w ? -1 : lin[lin_r++ & (lin_cap - 1)]; }
 static int sock_port = -1, sock_fd = -1; static uint64_t sock_from, sock_per; static int64_t sock_ms = -1, peer_ms = -1;
 static int full(int fd, void *b, size_t n, int wr)
 {
     uint8_t *p = b;
-    while (n) { ssize_t k = wr ? write(fd, p, n) : read(fd, p, n); if (k <= 0) { if (k < 0 && errno == EINTR) { continue; } return -1; } p += k; n -= k; }
+    while (n) { ssize_t k = wr ? write(fd, p, n) : read(fd, p, n); if (k <= 0) { if (k < 0 && errno == EINTR) { if (term_req) { return -1; } continue; } return -1; } p += k; n -= k; }
     return 0;
 }
 static int listen_on(int port, const char *what)
@@ -811,6 +815,7 @@ int main(int argc, char **argv)
     if (argc < 4) { fprintf(stderr, "usage: frrun <image> <base hex> <max ticks> [<vector> <period>]...\n"); return 2; }
     gettimeofday(&t0, NULL);
     mem = calloc(1, FLAT); st = calloc(st_cap, sizeof *st); lin = malloc(lin_cap);
+    { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = on_term; sigemptyset(&sa.sa_mask); sigaction(SIGTERM, &sa, NULL); }
     base = strtoul(argv[2], NULL, 16); max = strtoull(argv[3], NULL, 10);
     if (!(f = fopen(argv[1], "rb"))) { fprintf(stderr, "cannot open %s\n", argv[1]); return 1; }
     fseek(f, 0, SEEK_END); len = ftell(f); fseek(f, 0, SEEK_SET);
@@ -906,6 +911,7 @@ int main(int argc, char **argv)
         }
         free(s);
     }
+    if ((e = getenv("HUD_LINK_INLOG"))) { lin_log = fopen(e, "wb"); }
     if ((e = getenv("HUD_LINK"))) {
         int a = -1, b = -1; link_txv = -1; link_rxv = -1; sscanf(e, "%x:%x:%d:%d", &a, &b, &link_txv, &link_rxv); link_tx = a; link_rx = b;
         if (link_txv < 0) { link_txv = 55 + 2 * ((link_tx - 0x40) / 8); } if (link_rxv < 0) { link_rxv = 54 + 2 * ((link_rx - 0x40) / 8); }
@@ -951,7 +957,7 @@ int main(int argc, char **argv)
     printf("reset vector %06X, table base %06X\n", reset, base); fflush(stdout);
 
     {   uint64_t pend = 0;                                                   /* cycles still owed by the instruction under way (HudRun's cycleIncrement) */
-    for (; steps < max; steps++) {                                           /* one tick a turn, in HudRun's order */
+    for (; steps < max && !term_req; steps++) {                                           /* one tick a turn, in HudRun's order */
         now = steps;
         if (srst_req) {                                                      /* HUD_SRST: the firmware's software-reset request is carried out: restart at the entry, memories kept */
             char m[160]; snprintf(m, sizeof m, "tick %llu: software reset requested at pc %06X", (unsigned long long)steps, cpu.pc);
@@ -1006,6 +1012,7 @@ int main(int argc, char **argv)
         pend = fr_step(&cpu);
         if (!fr_in_delay_slot(&cpu) && nrq && fr_accepts(&cpu, rq[0].icr)) { int icr = rq[0].icr; irq_taken[rq[0].vec & 63]++; fr_interrupt(&cpu, rq[0].vec, icr); }
     } }
+    if (term_req) { stop = "terminated"; }
     if (prof) { for (int k = 0; k < (int)envu("HUD_PROFILE_N", 14); k++) { uint32_t best = 0, bi = 0; for (uint32_t q = 0; q < 0x100000; q++) { if (prof[q] > best) { best = prof[q]; bi = q; } } if (!best) { break; } printf("profile %06X %u\n", bi * 2, best); prof[bi] = 0; } }
     now = steps;
     if (pchist) { for (int k = 0; k < 14; k++) { uint32_t best = 0, bi = 0; for (uint32_t i = 0; i < 1u << 23; i++) { if (pchist[i] > best) { best = pchist[i]; bi = i; } } if (!best) { break; } printf("pc %06X: %u samples\n", bi * 2, best); pchist[bi] = 0; } }
@@ -1069,6 +1076,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < nspi; i++) { char fn[512]; snprintf(fn, sizeof fn, "%s%d.bin", e, i); FILE *g = fopen(fn, "wb"); if (g) { fwrite(spi[i].dev.mem, 1, 1 << 16, g); fclose(g); } }
     }
     printf("delayed interrupts (task switches) requested: %llu\n", (unsigned long long)delayed);
+    if (lin_log) { fclose(lin_log); }
     if ((e = getenv("HUD_LINK_OUT")) && link_tx >= 0) { FILE *g = fopen(e, "wb"); if (g) { fwrite(ltx, 1, ltx_n, g); fclose(g); } }
     return 0;
 }

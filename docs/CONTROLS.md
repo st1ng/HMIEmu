@@ -30,7 +30,8 @@ byte 1).
 - `buses[].name` is the bus name of the `run` command's `ports` event (`can[].bus`); `port` is the kind of port (`can`).
 - `not_available` lists signals of the usual set (ignition, speed, rpm, gear, guidance) that the family does not offer, with the reason; a panel
   shows them disabled, `probe` answers with the reason.
-- `guidance` (optional) is what `probe <family> guidance` needs to send route guidance as a head unit would. Today only `"transport": "most"`
+- `guidance` (optional) is what `probe <family> guidance` needs to send route guidance as a head unit would. Two transports: `"transport": "someip"` (the G-series
+  clusters: `service` B006, hmiemu/someip_guidance.py: a guidance session on the run's SOME/IP port and the external guidance writer, which is not part of HMIEmu) and `"transport": "most"`
   (the F-series HUD terminal, hmiemu/most_guidance.py): `source` (the sender's MOST address, hex), `fblock` and `instance` of the terminal,
   `names` (`cic` or `nbt`, the element name set, hmiemu/ports/hudterm.py), `dialect` (`6wb` or `f54`: how some calls are laid out), `registry` (the `"<fblock>.<instance>"` the sender answers for in the
   central registry), `handles` (hex: `frame`, `street`, `distance`, `unit`, `arrow`, `bar`), `arrow_box` (width and height of the arrow's
@@ -116,7 +117,7 @@ answers on the same port (INTERFACE.md).
     python -m hmiemu probe <family> rpm <n>
     python -m hmiemu probe <family> gear <P|R|N|D|...>
     python -m hmiemu probe <family> can <hex id> <hex data> [--period MS]
-    python -m hmiemu probe <family> guidance
+    python -m hmiemu probe <family> guidance [--direction right|left|straight] [--street TEXT] [--distance TEXT]
 
 Options: `--for SECONDS` (default: until SIGTERM or Ctrl-C), `--port N` (the CAN port; default: from the ports the run announced, which the
 run also writes to `<work>/<family>/run/ports.json`), `--json`. Several probes may run at the same time (for example one holding ignition on and

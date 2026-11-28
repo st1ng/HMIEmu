@@ -25,6 +25,7 @@ supply, terminal 15 ignition).
 | `g30-mid` | yes | yes | no | yes (guidance, discovery) | picture-in-picture request accepted; no picture yet |
 | `g30-high` | yes | yes | no | yes | yes |
 | `rr-bo` | yes | yes (as `g30-high`; speed drawn, the left dial is not the rev counter) | no | same stack as `g30-high`, not tried | video input as `g30-high`, not tried |
+| `supra-mid` | yes | yes (as `g30-high`; speed drawn, the rev counter shows READY) | no | yes (guidance drawn in the instrument display; the display sink asks for 460 x 237) | yes (picture-in-picture in the instrument display) |
 | `g-basis-g45` | yes | planned: when the function processor runs (its MCU is not modelled yet) | no | planned (the graphics unit has the stack) | no |
 | `hud-03` | yes | yes (the unit's one C_CAN controller; its transmit frames come back on the port) | no | no | no (the cluster sends the picture to it by a link that this unit's firmware does not configure, see [families/hud-03.md](families/hud-03.md)) |
 | `bmw-i8` | none yet (support `none`; the board has no run command) | planned (the function processor, unit 2375, is not run yet; a CAN controller pair is at 3E100000 / 3E110000 in the graphics unit) | planned (the unit has MOST / INIC strings) | no | no |
@@ -37,10 +38,11 @@ Pictures that `frame` events carry (see the family documents):
 | `mini-f5x-hud` | 320 x 120 | 480 x 240 (warped, mirrored) |
 | `bmw-f3x-6wa` | 640 x 160 (mask plus content) | 512 x 240 |
 | `bmw-6wb` | 1280 x 480 (and a gear indicator window 198 x 46 blended into it) | 484 x 240 |
-| `mini-digital` | 368 x 480 centre display; with `HMIEMU_MINI_HUD=1` also the 480 x 240 `hud` ([mini-digital.md](families/mini-digital.md) section 8) | none |
+| `mini-digital` | 368 x 480 centre display and the 480 x 240 `hud` ([mini-digital.md](families/mini-digital.md) section 8) | none |
 | `g30-mid` | 1280 x 480 | 800 x 480 (stays black) |
 | `g30-high` | 1920 x 720 | 800 x 480 |
 | `rr-bo` | 1920 x 720 | 800 x 480 |
+| `supra-mid` | 1280 x 480 | 480 x 240 |
 | `g-basis-g45` | 368 x 480 centre display | 800 x 480 (stays black) |
 | `hud-03` | none | none (the unit draws nothing; `outputs` events, INTERFACE.md) |
 | `bmw-i8` | none yet (the display size is not known) | none |

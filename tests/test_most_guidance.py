@@ -64,6 +64,22 @@ def test_session_plays_master_and_navigation():
     assert {d[:2] for _, _, f, _, d in hide if f == 0x204} == {bytes([0, int(v, 16)]) for v in g6wb()['handles'].values()}
 
 
+def test_f54_status_answers():
+    g = probe.load_controls('mini-f5x-hud')['guidance']
+    s = most_guidance.Session(g)
+    a, ev = s.on_message((UNIT, 0x52, 0, 0x001, 0, bytes.fromhex('0276')), 1.0)              # the unit subscribes to a property of the navigation
+    assert a == [(0x52, 0, 0x276, 0xC, bytes.fromhex(g['status']['276']))] and ev[0][0] == 'network' and '276' in ev[0][1]
+    a, ev = s.on_message((UNIT, 0x52, 0, 0x001, 0, bytes.fromhex('0d10')), 1.1)
+    assert a and a[0][2] == 0xD10 and len(a[0][4]) == len(bytes.fromhex(g['status']['d10']))
+    a, ev = s.on_message((UNIT, 0x52, 0, 0x001, 0, bytes.fromhex('0276')), 4.0)              # asked again (it repeats): answered again, said once
+    assert len(a) == 1 and not ev
+    a, _ = s.on_message((UNIT, 0x52, 0, 0x001, 0, bytes.fromhex('0abc')), 4.1)
+    assert a == []                                                                            # what the family does not list stays unanswered
+    t = most_guidance.Session(g6wb())
+    a, _ = t.on_message((UNIT, 0x52, 0, 0x001, 0, bytes.fromhex('0276')), 1.0)
+    assert a == []                                                                            # a family without a status list answers nothing
+
+
 def test_session_starts_late_without_the_format_request():
     s = most_guidance.Session(g6wb())
     s.on_message((UNIT, 2, 0, 0xA01, 1, bytes([0x52, 0])), 1.0)

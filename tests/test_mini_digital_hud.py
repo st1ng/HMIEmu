@@ -24,9 +24,22 @@ def argv(env):
     return a, d
 
 
-def test_default_run_plays_only_configuration_and_ready():
+def test_default_run_is_coded_for_the_hud_and_takes_live_values():
     a, d = argv({})
-    assert a[a.index('2301:@' + os.path.join(d, 'cfg0.txt')):] == ['2301:@' + os.path.join(d, 'cfg0.txt'), '+300', '1720:01', '1723:01']
+    cfg = bytes.fromhex(open(os.path.join(d, 'cfg_dev.txt')).read().strip())
+    assert cfg[42] & 2 and cfg[60] & 1 and cfg[59] == 10                                      # the HUD is part of the run
+    assert cfg[40] & 1 and cfg[44] & 4                                                        # the whole picture of the instrument display (bars, navigation allowed)
+    m = a[a.index('+300'):]
+    assert m[1:3] == ['1720:01', '1723:01'] and '1720:1d' in m and '1a1d:0004' not in m and '1803:01' in m          # the Kombi selection comes with the guidance, not with the start
+    assert m[-1] == '--live=' + os.path.join(d, 'can.in')                                     # what the controls set reaches the link
+
+
+def test_run_without_the_hud_plays_only_the_instrument_display_parts():
+    a, d = argv({'HMIEMU_MINI_HUD': '0'})
+    cfg = bytes.fromhex(open(os.path.join(d, 'cfg_dev.txt')).read().strip())
+    assert not cfg[42] & 2 and not cfg[60] & 1 and cfg[40] & 1
+    m = a[a.index('+300'):]
+    assert '1803:01' not in m and '1a67:05' not in m and '1720:1d' in m
 
 
 def test_hud_mode_codes_the_hud_and_plays_ignition_and_hud_status():
@@ -38,7 +51,7 @@ def test_hud_mode_codes_the_hud_and_plays_ignition_and_hud_status():
     assert m.index('1720:1d') > m.index('?1910') > m.index('1723:01')                         # only once the HMI has sent its first request
     for x in ('1803:01', '1985:01', '1803:02', '1985:02', '1803:03', '1985:03', '1a67:05', '1a68:05'): assert x in m
     assert m.index('1985:03') > m.index('1985:02') > m.index('1985:01')                       # start-up, ready, display on, in this order
-    assert m[-2:] == ['+3000', '1937:5800']                                                   # developer messages after them
+    assert m[-3:-1] == ['+3000', '1937:5800']                                                 # developer messages after them (the live file comes last)
 
 
 def test_configuration_overrides_stay_possible():

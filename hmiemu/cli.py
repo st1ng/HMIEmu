@@ -5,6 +5,7 @@ Each command is one function here that hands the parsed arguments to hmiemu.<mod
 import argparse
 import importlib
 import os
+import subprocess
 import sys
 
 COMMANDS = {'scan': 'scan', 'doctor': 'doctor', 'install': 'install', 'setup': 'setup_cmd', 'run': 'run_cmd', 'probe': 'probe', 'controls': 'controls', 'bridge': 'bridge_cmd'}
@@ -49,6 +50,10 @@ def parser():
     s.add_argument('--period', type=float, metavar='MS', help='can: repeat every MS milliseconds')
     s.add_argument('--for', dest='for_s', type=float, metavar='SECONDS', help='stop after this long')
     s.add_argument('--port', type=int, help="the CAN port (default: from the run's announcement)")
+    s.add_argument('--direction', choices=['right', 'left', 'straight'], help='guidance: the manoeuvre to show (with --street / --distance it stands still; default: a demonstration route)')
+    s.add_argument('--target', choices=['cluster', 'hud'], help='guidance: which display the manoeuvre goes to, on a family that can choose (the MINI digital cluster: the HUD wins when it is selected)')
+    s.add_argument('--street', metavar='TEXT', help='guidance: the street the manoeuvre leads into')
+    s.add_argument('--distance', metavar='TEXT', help='guidance: the distance to the manoeuvre as a navigation writes it, for example "1.4km" or "300 m"')
     s = sub.add_parser('controls', parents=[common], help="print a family's controls (docs/CONTROLS.md)")
     s.add_argument('family')
     s = sub.add_parser('bridge', parents=[common], help="send to a running family's CAN port the vehicle signals of another program (LIVI, IDEmu)")
@@ -89,10 +94,38 @@ def controls(args): return _call('controls', args)
 def bridge(args): return _call('bridge', args)
 
 
+NEEDS_PACKAGES = ('setup', 'run', 'probe', 'bridge')      # these use unicorn, numpy and Pillow (scan, doctor, install and controls need none of them)
+
+
+def switch_python(args, argv):
+    """The Python packages a set-up or a run needs (unicorn, numpy, Pillow) are installed by `install` into the private environment <work>/tools/venv,
+    never into the Python that started HMIEmu (docs/INTERFACE.md, rule 3). So these commands run again under that Python (or HMIEMU_PYTHON, the one
+    `doctor` checks) when it exists and is not the one running. Returns the exit code of that run, or None to carry on here."""
+    if args.command not in NEEDS_PACKAGES or os.environ.get('HMIEMU_SAME_PYTHON'): return None
+    from . import requirements
+    p = requirements.Paths(args.work)
+    exe = p.python
+    if not os.path.isfile(exe) or os.path.abspath(sys.prefix) == os.path.abspath(p.venv): return None
+    env = dict(os.environ); env['HMIEMU_SAME_PYTHON'] = '1'      # no second switch
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env['PYTHONPATH'] = root + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+    cmd = [exe, '-m', 'hmiemu'] + list(argv)
+    sys.stdout.flush(); sys.stderr.flush()
+    if os.name == 'nt':
+        try: return subprocess.call(cmd, env=env, cwd=root)
+        except OSError: return None
+    try: os.execve(exe, cmd, env)
+    except OSError: return None
+
+
 def main(argv=None):
+    given = argv
     args = parser().parse_args(argv)
     args.json = getattr(args, 'json', False)
     args.work = os.path.abspath(os.path.expanduser(getattr(args, 'work', None) or os.environ.get('HMIEMU_WORK') or '~/.hmiemu'))
+    if given is None:                                          # called as `python -m hmiemu`, not from a test
+        code = switch_python(args, sys.argv[1:])
+        if code is not None: return int(code)
     if getattr(args, 'only', None): args.only = [x for x in args.only.split(',') if x]
     code = {'scan': scan, 'doctor': doctor, 'install': install, 'setup': setup, 'run': run, 'probe': probe, 'controls': controls, 'bridge': bridge}[args.command](args)
     return int(code or 0)

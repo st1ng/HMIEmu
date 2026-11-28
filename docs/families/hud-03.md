@@ -1,6 +1,11 @@
 # hud-03: the separate head-up display control unit of the F07, F10, F11, F12, F13 and F25
 
-The unit has **one processor, a Fujitsu FR (MB91460 class)**, and **draws no picture**: in the car the cluster renders the head-up display (HUD) picture and sends it
+**The picture in the app.** The unit's own firmware has no picture input (section 7), so the app shows what the unit shows in the car: its cluster's HUD content. `setup hud-03` also sets up the
+companion family `bmw-f3x-6wa` (the 6WA cluster, default variant, `recipe.COMPANION`), and `run hud-03` starts that cluster as a second run beside the unit (`<work>/hud-03/run/cluster.txt` is its
+error output), hands every CAN frame it receives on to it, and emits the cluster's HUD pictures as its own `hud` frames (512 x 128). That cluster has no MOST interface, so this family has no guidance
+(a family whose companion has a MOST port announces it as its own: `Hud03Run.poll_companion`).
+
+The unit has **one processor, a Fujitsu FR (MB91460 class)**, and **draws no picture itself**: in the car the cluster renders the head-up display (HUD) picture and sends it
 to this unit, which shows it and looks after brightness, mirror position and diagnosis (inferred from the two images; section 7 says what the firmware does and does not configure for
 the picture). The family is run on the C FR runner (`hmiemu/run/fr/frrun.c`) alone; there is no second processor and no `frame` event. What can be seen of the unit is **what its outputs
 do** (section 5) and **what it sends and answers on the CAN bus** (sections 4 and 6). Vocabulary: a *half step* is one change of a stepper motor's four coil lines to the next pattern

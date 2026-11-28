@@ -16,7 +16,8 @@ FAMILY = 'hud-03'
 UNITS = ('705',)
 OUTPUTS = ('0705.bin', 'eeprom.bin')
 PORTS = ('power', 'can')
-DISPLAYS = {}                                      # draws no picture
+DISPLAYS = {(512, 128): 'hud'}                    # the unit itself draws no picture: the picture is its cluster's HUD content (COMPANION)
+COMPANION = dict(family='bmw-f3x-6wa')           # the 6WA cluster that renders the HUD picture and sends it to the unit; set up and run beside it (its default variant)
 IMAGE, BASE = '0705.bin', '40000'
 EEPROM_WORDS = 1024                                # 93C86-class chip as 1024 words of 16 bits: the firmware sends 10 address bits
 

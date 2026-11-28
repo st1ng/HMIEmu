@@ -190,6 +190,6 @@
   "not_available": {
     "rpm": "the unit has no receive object for 0F3, where the F-series cluster takes its engine speed from",
     "gear": "the unit has no receive object for the selector lever",
-    "guidance": "the unit has no MOST and no HUD terminal; the cluster draws the HUD picture"
+    "guidance": "the 6WA cluster that draws this unit's HUD picture has no MOST interface (none of its units names a MediaLB driver, MOST NetServices or an FBlock), and the unit has no HUD terminal"
   }
 }

@@ -7,7 +7,7 @@ they call:
   * optionally HudRun.java on the FR core of the Nikon firmware tools (needs a JDK): the reference the C runner was checked against, and the lab scripts' default
   * the ARM runner (armrun.py: Unicorn; capstone only for its instruction trace)             (lab scripts of mini-f5x-hud, bmw-f3x-6wa, mini-digital)
   * the MIPS runner (mipsrun.py: Unicorn, numpy for its pictures, blockhook.c for fast mode) bmw-6wb
-  * QEMU with our boards (qemu-system-arm built by boards/qemu/build.sh)                      mini-digital, g30-mid, g30-high, rr-bo, g-basis-g45, mini-f5x-hud, bmw-i8, ct-halo and bmw-f3x-6wa (minijade)
+  * QEMU with our boards (qemu-system-arm built by boards/qemu/build.sh)                      mini-digital, g30-mid, g30-high, rr-bo, supra-mid, g-basis-g45, mini-f5x-hud, bmw-i8, ct-halo and bmw-f3x-6wa (minijade)
   * the Vivante renderer (vivrender.py: numpy, Pillow to write pictures; vivgl.py: the host's  mini-digital, g30-mid, g30-high
     OpenGL through ctypes, with a slow software fallback)
   * the set-up step: swfl_unpack.py runs nrv2b (built from hmiemu/setup/nrv2b.c)              all families
@@ -38,7 +38,7 @@ PIP_PINS = {'unicorn': 'unicorn==2.1.4', 'capstone': 'capstone==5.0.9', 'numpy':
 PY_IMPORT = {'unicorn': 'unicorn', 'capstone': 'capstone', 'numpy': 'numpy', 'pillow': 'PIL'}   # package id -> module name
 MIN_JAVA = 17
 
-FAMILIES = ['mini-f5x-hud', 'mini-f5x-basic', 'bmw-nsi-basic', 'bmw-jci-basic', 'bmw-f3x-6wa', 'bmw-6wb', 'mini-digital', 'g30-mid', 'g30-high', 'rr-bo', 'g-basis-g45', 'hud-03', 'bmw-i8', 'ct-halo']
+FAMILIES = ['mini-f5x-hud', 'mini-f5x-basic', 'bmw-nsi-basic', 'bmw-jci-basic', 'bmw-f3x-6wa', 'bmw-6wb', 'mini-digital', 'g30-mid', 'g30-high', 'rr-bo', 'supra-mid', 'g-basis-g45', 'hud-03', 'bmw-i8', 'ct-halo']
 
 # ---- requirement sets per family: (id, why for this family, optional) --------------------------------------------------------------------
 _FR = [('frrun', "runs the function processor firmware: HMIEmu's FR core and the cluster's devices in C", False),
@@ -85,6 +85,8 @@ FAMILY_REQS = {
     'g30-high': _COMMON + [_VENV] + _fam(' and the function processor') + [
         ('unicorn', 'builds the NAND image at set-up (runs the firmware routines that compute its error-correcting codes)', False)] + _VIV,
     'rr-bo': _COMMON + [_VENV] + _fam(' and the function processor') + [
+        ('unicorn', 'builds the NAND image at set-up (runs the firmware routines that compute its error-correcting codes)', False)] + _VIV,
+    'supra-mid': _COMMON + [_VENV] + _fam(' and the function processor') + [
         ('unicorn', 'builds the NAND image at set-up (runs the firmware routines that compute its error-correcting codes)', False)] + _VIV,
     'g-basis-g45': _COMMON + [_VENV] + _fam(' (the function processor is not joined yet)') + [
         ('unicorn', 'builds the configuration record at set-up (runs two routines of the function processor firmware)', False)] + _VIV,

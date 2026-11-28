@@ -23,7 +23,7 @@ NAND_VERSIONS = {'008_000_000': '1B23B0,1B2366,1B544C'}
 NAND_UNIT_TAIL = (0x2B40000, 0x08360000)
 
 
-def find_coding(d):
+def find_coding(d, unit=UNITS[0]):
     """the places the function processor step changes, found by their shape: the coding data's description (a stamp constant of seven
     FF, three zero bytes, the size of the coded part, a second size, six zero bytes, then twelve ascending 16-bit area offsets
     starting at 0); the default block follows 2Ch bytes after the offsets, its stamp (seven FF) at the offset given by the first size;
@@ -32,18 +32,28 @@ def find_coding(d):
     for m in re.finditer(rb'\xff{7}\x00\x00\x00(..)(..)\x00{6}', d, re.S):
         p = m.end(); offs = struct.unpack('<12H', d[p:p + 24]); size = struct.unpack('<H', m.group(1))[0]
         if offs[0] == 0 and all(offs[i] < offs[i + 1] for i in range(11)) and offs[-1] < size: hits.append((p, size))
-    if len(hits) != 1: raise steps.SetupError('%s: the coding area table was not found once (another software version?)' % UNITS[0])
+    if len(hits) != 1: raise steps.SetupError('%s: the coding area table was not found once (another software version?)' % unit)
     t, size = hits[0]
     t_hits = [o for o in range(0, len(d) - 6, 2) if movw_movt(d, o) == ('movw', 0, 10000) and d[o + 4:o + 6] == struct.pack('<H', 0x2108)]
-    if len(t_hits) != 1: raise steps.SetupError('%s: the link time-out was not found once (%d places)' % (UNITS[0], len(t_hits)))
+    if len(t_hits) != 1: raise steps.SetupError('%s: the link time-out was not found once (%d places)' % (unit, len(t_hits)))
     return dict(table=FLASH + t, block=FLASH + t + 0x2C, size=size, link_timeout=FLASH + t_hits[0])
 
 
 def setup_steps(ctx):
+    return variant_steps(ctx, FAMILY, UNITS, NAND_VERSIONS, NAND_UNIT_TAIL)
+
+
+def variant_steps(ctx, FAMILY, UNITS, NAND_VERSIONS, NAND_UNIT_TAIL, hud_mem='g30high_hud_mem.py', hud_type=None):
+    """the set-up steps of a unit of this platform whose application differs from g30-high's the way IC_RR-BO's does (one asset library in NAND,
+    the coding block found by shape): the family id, its four units (function processor, graphics unit, NOR assets, NAND content), the checksum
+    routines per version of the graphics unit and the place of the NAND unit's tail in the NOR chip; hud_mem names the set-up tool that
+    makes the stand-in memory of the head-up display's projector (the G30 one's reads two values from the function processor's unit, any
+    other only gets the output file); hud_type, if given, is written into the coding stand-in as the head-up display type (the top four
+    bits of coding area 1 byte 1Fh) for a unit whose projector driver wants another type than the default block has"""
     D = ctx.dir; psdz = ctx.psdz; found = {}
     for u in UNITS:
         f = steps.find_unit(psdz, u)
-        if not f: raise steps.SetupError('unit swfl_%08x is not in %s (the rr-bo family needs units %s)' % (int(u, 16), psdz, ', '.join(UNITS)))
+        if not f: raise steps.SetupError('unit swfl_%08x is not in %s (the %s family needs units %s)' % (int(u, 16), psdz, FAMILY, ', '.join(UNITS)))
         found[u] = f
     k, g, a, n = UNITS
     S = []
@@ -96,7 +106,7 @@ def setup_steps(ctx):
     def kss():
         d = bytearray(open(os.path.join(D, k + '.bin'), 'rb').read())
         at = lambda ad: ad - FLASH
-        C = find_coding(d); blk = C['block']; st = blk + C['size']
+        C = find_coding(d, k); blk = C['block']; st = blk + C['size']
         if d[at(st):at(st) + 7] != b'\xff' * 7: raise steps.SetupError('%s: the default coding block at %08X is not the never-coded one' % (k, blk))
         if movw_movt(d, at(C['link_timeout'])) != ('movw', 0, 10000): raise steps.SetupError('%s: the link time-out is not at %08X' % (k, C['link_timeout']))
         d[at(C['link_timeout']):at(C['link_timeout']) + 4] = thumb_movw(0, 60000)
@@ -104,16 +114,22 @@ def setup_steps(ctx):
         d[at(st):at(st) + 7] = STAMP.encode()
         d[at(blk + 0x59)] |= 0x04
         d[at(blk + 0x31)] |= 0x04
+        if hud_type is not None:
+            a1 = blk + struct.unpack_from('<H', d, at(C['table']) + 2)[0] + 0x1F
+            d[at(a1)] = d[at(a1)] & 0x0F | hud_type << 4
         steps.write_atomic(os.path.join(D, 'k_image.bin'), d)
         return dict(stamp=STAMP, coding_block='%08X' % blk, link_timeout='%08X' % C['link_timeout'])
     S.append(dict(id='kss', text='function processor: image with the coding stand-in (stamp, HUD installed, HUD navigation) and the link time-out',
-                  inputs=[k + '.bin'], outputs=['k_image.bin'], fn=kss, params=dict(stamp=STAMP), code='2'))
+                  inputs=[k + '.bin'], outputs=['k_image.bin'], fn=kss,
+                  params=dict(stamp=STAMP, **({} if hud_type is None else dict(hud_type=hud_type))), code='2'))
 
     def remote():
         py('g30high_remote_mem.py', os.path.join(D, 'dfe_17f3000.bin'))
-        py('g30high_hud_mem.py', os.path.join(D, k + '.bin'), os.path.join(D, 'hud_a2000.bin'))
+        if hud_mem == 'g30high_hud_mem.py': py(hud_mem, os.path.join(D, k + '.bin'), os.path.join(D, 'hud_a2000.bin'))
+        else: py(hud_mem, os.path.join(D, 'hud_a2000.bin'))
     S.append(dict(id='remote', text='function processor: stand-in memories of the display module and the head-up display',
-                  inputs=[k + '.bin'], outputs=['dfe_17f3000.bin', 'hud_a2000.bin'], fn=remote))
+                  inputs=[k + '.bin'], outputs=['dfe_17f3000.bin', 'hud_a2000.bin'], fn=remote,
+                  **({} if hud_mem == 'g30high_hud_mem.py' else dict(params=dict(tool=hud_mem)))))
     return S
 
 

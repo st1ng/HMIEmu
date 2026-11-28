@@ -19,6 +19,7 @@ import os
 import queue
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -30,6 +31,11 @@ import urllib.request
 from . import requirements as R
 
 ALLOWED_DOWNLOAD_HOSTS = {'download.qemu.org'}
+
+# Where a CA bundle may be when the Python in use has none (the python.org installers for macOS ship without root certificates until
+# "Install Certificates.command" is run). The certificate check is never switched off.
+CA_BUNDLES = ('/etc/ssl/cert.pem', '/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt',
+              '/opt/homebrew/etc/ca-certificates/cert.pem', '/usr/local/etc/ca-certificates/cert.pem', '/opt/homebrew/etc/openssl@3/cert.pem')
 
 
 class Fail(Exception):
@@ -83,6 +89,58 @@ def run_command(out, argv, timeout, cwd=None, env=None):
     if rc != 0: raise Fail('%s failed (exit code %d)%s' % (os.path.basename(argv[0]), rc, ': ' + ' | '.join(t for t in tail[-3:] if t) if tail else ''))
 
 
+def _is_cert_error(ex):
+    reason = getattr(ex, 'reason', ex)
+    return isinstance(reason, ssl.SSLCertVerificationError) or 'CERTIFICATE_VERIFY_FAILED' in str(ex)
+
+
+def _ca_files():
+    """CA bundles to try after the Python's own: certifi when installed, then the operating system's file."""
+    found = []
+    try:
+        import certifi
+        found.append(certifi.where())
+    except ImportError: pass
+    return [f for f in found + list(CA_BUNDLES) if os.path.isfile(f)]
+
+
+def open_https(out, req):
+    """Opens the request with certificate checking on: first with the Python's own roots, and when they are missing (CERTIFICATE_VERIFY_FAILED)
+    with certifi or the system's CA file. Raises the last error when none verifies."""
+    try: return urllib.request.urlopen(req, timeout=60)
+    except (OSError, ValueError) as ex:
+        if not _is_cert_error(ex): raise
+        first = ex
+    for f in _ca_files():
+        try:
+            r = urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context(cafile=f))
+            out.log("this Python has no root certificates; the certificate was checked with %s" % f)
+            return r
+        except (OSError, ValueError) as ex:
+            if not _is_cert_error(ex): raise
+    raise first
+
+
+def download_with_curl(out, url, part, timeout):
+    """The last resort when no CA file works for Python: curl checks the certificate with the operating system's own store (https only, TLS 1.2 or newer)."""
+    curl = shutil.which('curl')
+    if not curl: raise Fail('no root certificates for Python and curl is not installed')
+    out.log("Python cannot verify the server's certificate; trying curl, which uses the operating system's certificates")
+    run_command(out, [curl, '--fail', '--location', '--silent', '--show-error', '--proto', '=https', '--tlsv1.2', '--max-time', str(timeout),
+                      '--user-agent', 'hmiemu-install', '--output', part, url], timeout + 30)
+
+
+def _hash_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+    return h.hexdigest()
+
+
+CERT_HELP = (" Python has no root certificates: with a python.org install on macOS run 'Install Certificates.command' (in /Applications/Python 3.x/), "
+             "or install certifi into the Python that runs HMIEmu.")
+
+
 def download(out, url, dest, sha256, timeout):
     host = urllib.parse.urlparse(url)
     if host.scheme != 'https' or host.hostname not in ALLOWED_DOWNLOAD_HOSTS: raise Fail('refusing to download from %s' % url)
@@ -91,7 +149,7 @@ def download(out, url, dest, sha256, timeout):
     os.makedirs(os.path.dirname(dest), exist_ok=True); part = dest + '.part'
     req = urllib.request.Request(url, headers={'User-Agent': 'hmiemu-install'}); h = hashlib.sha256(); got = 0; t0 = time.time(); shown = -1
     try:
-        with urllib.request.urlopen(req, timeout=60) as r, open(part, 'wb') as f:
+        with open_https(out, req) as r, open(part, 'wb') as f:
             total = int(r.headers.get('Content-Length') or 0)
             while True:
                 b = r.read(1 << 20)
@@ -101,9 +159,14 @@ def download(out, url, dest, sha256, timeout):
                 pct = got * 10 // total if total else -1
                 if pct != shown and total: shown = pct; out.log('downloaded %d%% (%d MB of %d MB)' % (pct * 10, got >> 20, total >> 20))
     except Fail: raise
-    except (OSError, ValueError) as ex: raise Fail('download of %s failed: %s' % (url, ex))
-    if h.hexdigest() != sha256:
-        os.remove(part); raise Fail('the downloaded file does not match the pinned checksum (got %s); it was deleted' % h.hexdigest())
+    except (OSError, ValueError) as ex:
+        if not _is_cert_error(ex): raise Fail('download of %s failed: %s' % (url, ex))
+        try: download_with_curl(out, url, part, timeout)
+        except Fail as cx: raise Fail('download of %s failed: %s; %s.%s' % (url, ex, cx, CERT_HELP))
+        h = None
+    digest = h.hexdigest() if h else _hash_file(part)
+    if digest != sha256:
+        os.remove(part); raise Fail('the downloaded file does not match the pinned checksum (got %s); it was deleted' % digest)
     os.replace(part, dest)
 
 
@@ -115,7 +178,7 @@ def extract(out, archive, dest, version, timeout):
         except OSError: pass
         raise Fail('%s exists and is not QEMU %s that this tool put there: move it away or use another work folder' % (dest, version))
     part = dest + '.partial'; shutil.rmtree(part, ignore_errors=True); os.makedirs(part)
-    t0 = time.time(); n = 0
+    t0 = time.time(); n = 0; skipped = []
     try:
         with tarfile.open(archive, 'r:xz') as tf:
             for m in tf:
@@ -125,7 +188,8 @@ def extract(out, archive, dest, version, timeout):
                 m.name = '/'.join(parts[1:])
                 if m.issym() or m.islnk():
                     tgt = os.path.normpath(os.path.join(os.path.dirname(m.name), m.linkname)) if m.issym() else os.path.normpath(m.linkname.split('/', 1)[-1])
-                    if tgt.startswith('..') or os.path.isabs(tgt): raise Fail('unsafe link in the archive: %s' % m.name)
+                    if tgt.startswith('..') or os.path.isabs(tgt):
+                        skipped.append('%s -> %s' % (m.name, m.linkname)); continue      # a link that leaves the tree is never created (QEMU's sources have one into /opt/X11, in a firmware tree nothing here builds)
                 if m.isdev(): continue
                 if sys.version_info >= (3, 12): tf.extract(m, part, filter='data')
                 else: tf.extract(m, part)
@@ -137,6 +201,7 @@ def extract(out, archive, dest, version, timeout):
         raise Fail('could not unpack %s: %s' % (archive, ex))
     if open(os.path.join(part, 'VERSION')).read().strip() != version: raise Fail('the archive is not QEMU %s' % version)
     os.rename(part, dest); out.log('unpacked %d files' % n)
+    if skipped: out.log('left out %d link(s) that point outside the source tree: %s' % (len(skipped), '; '.join(skipped[:5])))
 
 
 def git_checkout(out, s, timeout):

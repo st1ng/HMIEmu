@@ -131,6 +131,13 @@ def guidance(args, ev, fam, controls):
     if not g:
         why = controls.get('not_available', {}).get('guidance', 'this family has no guidance section in its controls')
         return ev.done(False, 'guidance: not available for this family: %s' % why)
+    leg = (args.street, args.direction, args.distance) if (args.street or args.direction or args.distance) else None
+    if g.get('transport') == 'someip':
+        from hmiemu import someip_guidance
+        stop = []
+        signal.signal(signal.SIGTERM, lambda *a: stop.append(1)); signal.signal(signal.SIGINT, lambda *a: stop.append(1))
+        err = someip_guidance.run(ev, args, fam, stop, time.time() + args.for_s if args.for_s else None, leg)
+        return ev.done(False, 'guidance: ' + err) if err else ev.done(True)
     if g.get('transport') != 'most': return ev.done(False, 'guidance: transport %r is not supported by probe' % g.get('transport'))
     if args.port: port = args.port
     else:
@@ -140,9 +147,16 @@ def guidance(args, ev, fam, controls):
         port = p['most']['port']
     from hmiemu import most_guidance
     sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sk.bind(('127.0.0.1', 0)); sk.setblocking(False)
+    link = None
+    if g.get('link_on') or g.get('link_off'):
+        cport, err = can_port(args, fam)
+        if err: return ev.done(False, err)
+        def link(m):
+            ident, _, data = m.partition(':'); i = int(ident, 16)
+            sk.sendto(struct.pack('<IB3x8s', i | (0x80000000 if i > 0x7FF else 0), len(bytes.fromhex(data)), bytes.fromhex(data).ljust(8, b'\0')), ('127.0.0.1', cport))
     stop = []
     signal.signal(signal.SIGTERM, lambda *a: stop.append(1)); signal.signal(signal.SIGINT, lambda *a: stop.append(1))
-    most_guidance.run(ev, controls, port, sk, stop, time.time() + args.for_s if args.for_s else None)
+    most_guidance.run(ev, controls, port, sk, stop, time.time() + args.for_s if args.for_s else None, leg, link, getattr(args, 'target', None))
     return ev.done(True)
 
 

@@ -9,6 +9,7 @@ import importlib
 import json
 import os
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from hmiemu.run import tools
 from hmiemu.run.events import Events
 from hmiemu.run.proc import Children, describe_exit
 
-READY = {'g30-high', 'rr-bo', 'g30-mid', 'mini-digital', 'g-basis-g45', 'bmw-6wb', 'mini-f5x-hud', 'bmw-f3x-6wa', 'hud-03'}
+READY = {'g30-high', 'rr-bo', 'supra-mid', 'g30-mid', 'mini-digital', 'g-basis-g45', 'bmw-6wb', 'mini-f5x-hud', 'bmw-f3x-6wa', 'hud-03'}
 NOT_READY = {
     'mini-f5x-basic': 'run for mini-f5x-basic is not implemented yet: the unit runs its application in the lab recipe (families/mini_f5x_basic/run_fr.sh) but its display, a Yamaha YGV641 sprite controller, is not modelled',
     'bmw-nsi-basic': 'run for bmw-nsi-basic is not implemented yet: the unit runs its application in the lab recipe (families/bmw_nsi_basic/run_fr.sh) but the display interface is not identified yet',
@@ -48,7 +49,7 @@ class QemuPairRun:
         self.qemu = tools.qemu(args.work)
         self.kids = Children(); self.on = False; self.asleep = False; self.t_on = 0; self.gss = None; self.render = None; self.rbuf = b''
         self.frames = {}; self.cur_state = None; self.video_file = None; self.net = None
-        self.power = PowerPort(); self.can = CanFileBridge('k-can', ev) if 'can' in rec.PORTS else None
+        self.power = PowerPort(); self.can = CanFileBridge(getattr(rec, 'CAN_BUS', 'k-can'), ev) if 'can' in rec.PORTS else None
         self.video = VideoPort(864, 480) if 'video' in rec.PORTS else None
         self.most = MostFileBridge() if 'most' in rec.PORTS else None; self.inic_port = None
         self.gw = Gateway(known_ports=(30501, 30502, 30503, 30504, 30599), events=ev, known_tcp_ports=(30502, 30503)) if 'someip' in rec.PORTS else None
@@ -121,7 +122,7 @@ class QemuPairRun:
         self.kids.start('spool', [py, os.path.join(RUN_DIR, 'run', 'spool.py'), os.path.join(self.rd, 'gt.gpu3d'), sp], log=os.path.join(self.rd, 'spool.txt'))
         disp = []
         for (w, h), n in self.rec.DISPLAYS.items(): disp += ['--display', '%dx%d=%s' % (w, h, n)]
-        self.render = self.kids.start('renderer', [py, os.path.join(RUN_DIR, 'run', 'liverender.py'), sp, self.out] + disp + (['--flip'] if getattr(self.rec, 'FLIP', True) else []) + ['--gpu'] + (['--raw'] if getattr(self.args, 'raw_pictures', False) else []),
+        self.render = self.kids.start('renderer', [py, os.path.join(RUN_DIR, 'run', 'liverender.py'), sp, self.out] + disp + (['--flip'] if getattr(self.rec, 'FLIP', True) else []) + sum((['--flip-display', n] for n in getattr(self.rec, 'FLIP_DISPLAYS', ())), []) + ['--gpu'] + (['--raw'] if getattr(self.args, 'raw_pictures', False) else []),
                                       stdout=subprocess.PIPE, log=os.path.join(self.rd, 'render.txt'))
         os.set_blocking(self.render.p.stdout.fileno(), False); self.rbuf = b''
         self.kids.start('function processor', self.rec.kss_argv(self), env=self.rec.kss_env(self), cwd=self.rd, log=os.path.join(self.rd, 'kss.txt'))
@@ -150,7 +151,7 @@ class QemuPairRun:
             why = '%s %s' % (c.name, describe_exit(c))
             self.power_off('stopped: ' + why); return
         if self.frames:
-            if not self.can: t = getattr(self.rec, 'RUNNING_TEXT', 'running')
+            if not self.can or not getattr(self.rec, 'WAKE_ON_CAN', True): t = getattr(self.rec, 'RUNNING_TEXT', 'running')       # (no wake-up by CAN: the stand-in plays the bus)
             elif 0x560 in self.can.ids_tx: t = 'running; bus awake (the unit sends its network management 560)'
             elif self.can.rx == 0: t = 'running; waiting for bus wake-up (no CAN received: vehicle state 03C and network management 510)'
             else: t = 'running; CAN received, the unit has not joined the network yet'
@@ -392,10 +393,11 @@ class FrJadeRun(FrMipsRun):
         self.seen = {}
         self.can.attach(os.path.join(self.rd, 'can'), keep_pending=True); self.most.attach(os.path.join(self.rd, 'most'))
         r = self.rec; link = free_tcp_port(); ip = free_tcp_port()
-        env = dict(r.FR_ENV, HUD_LINK_SOCK='%d:%d:%d' % (link, r.FR_LINK_FROM, r.FR_LINK_STEP), HUD_CAN_LIVE=os.path.join(self.rd, 'can'))
+        fr_env, jade_env = r.adapt_env(self.vdir, r.FR_ENV, r.JADE_ENV) if hasattr(r, 'adapt_env') else (r.FR_ENV, r.JADE_ENV)      # the addresses of the unit versions that were set up
+        env = dict(fr_env, HUD_LINK_SOCK='%d:%d:%d' % (link, r.FR_LINK_FROM, r.FR_LINK_STEP), HUD_CAN_LIVE=os.path.join(self.rd, 'can'))
         self.kids.start('function processor', [self.frrun, os.path.join(self.vdir, r.FR_IMAGE), r.FR_ARGS[0], str(10 ** 15)] + r.FR_ARGS[1:],
                         env=env, cwd=self.dir, log=os.path.join(self.rd, 'fr.txt'))
-        jenv = dict(r.JADE_ENV, JADE_LINK=str(link), JADE_GDCLOG=os.path.join(self.rd, 'lists.bin'),
+        jenv = dict(jade_env, JADE_LINK=str(link), JADE_GDCLOG=os.path.join(self.rd, 'lists.bin'),
                     JADE_DUMP='%s:%s' % (r.JADE_DUMP, os.path.join(self.rd, 'vram.bin')), JADE_DUMP_MS=str(r.JADE_DUMP_MS))
         if r.MOST:
             inic_log = os.path.join(self.rd, 'inic.txt')
@@ -411,7 +413,8 @@ class FrJadeRun(FrMipsRun):
         ranges, loads = r.flash_loaders(self.vdir)
         jenv['JADE_FLASH'] = ranges
         self.kids.start('ARM side', [self.qemu, '-M', 'minijade', '-display', 'none', '-monitor', 'none', '-serial', 'none',
-                                     '-icount', 'shift=%d,align=off,sleep=off' % r.JADE_SHIFT] + loads + ['-device', 'loader,addr=0x%X,cpu-num=0' % r.ARM_ENTRY],
+                                     '-icount', 'shift=%d,align=off,sleep=off' % r.JADE_SHIFT] + loads + ['-device', 'loader,addr=0x%X,cpu-num=0' % r.ARM_ENTRY]
+                                    + (shlex.split(os.environ['HMIEMU_DEV_QEMU_ARGS']) if os.environ.get('HMIEMU_DEV_QEMU_ARGS') else []),      # developers: more QEMU options (tracing, the debugger port)
                         env=jenv, cwd=self.dir, log=os.path.join(self.rd, 'arm.txt'))
         self.kids.start('renderer', [sys.executable, os.path.join(RUN_DIR, 'run', 'jadelive.py'), os.path.join(self.rd, 'lists.bin'),
                                      os.path.join(self.rd, 'vram.bin'), '%X' % r.JADE_VBASE, self.fd] + r.JADE_DISPLAYS,
@@ -433,8 +436,9 @@ def main(args):
         return ev.done(False, NOT_READY.get(fam, 'unknown family %r' % fam))
     rec = recipe(fam); d = os.path.join(args.work, fam)
     if hasattr(rec, 'for_work'): rec = rec.for_work(d)          # a family with more than one unit set: the one that was set up
-    missing = [f for f in rec.OUTPUTS if not os.path.exists(os.path.join(d, f))]
-    if missing: return ev.done(False, 'not set up: %s missing in %s (run setup first)' % (', '.join(missing), d))
+    vd = rec.variant_dir(d, args) if hasattr(rec, 'variant_dir') else d          # a family with variants (bmw-f3x-6wa) sets each one up in its own folder
+    missing = [f for f in rec.OUTPUTS if not os.path.exists(os.path.join(vd, f))]
+    if missing: return ev.done(False, 'not set up: %s missing in %s (run setup first)' % (', '.join(missing), vd))
     if fam == 'hud-03':
         from hmiemu.run.hud03 import Hud03Run
         try: r = Hud03Run(args, rec, ev)

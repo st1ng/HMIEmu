@@ -8,9 +8,10 @@ cluster offers service B006, RICServiceGuidance; docs/SOMEIP.md, sections 3 to 5
   It repeats each step every few seconds until the cluster answers it, because the cluster does not answer before its own start-up is done.
 - TcpGate: the guidance writers of head unit software speak SOME/IP over TCP, the run's port is UDP. The gate listens on a local TCP port,
   hands every message that arrives (the magic cookie 0xFFFF8000 skipped) to the B006 UDP end point from a UDP socket of its own per
-  connection, and writes what the cluster answers back down that connection.
+  connection, and writes what the cluster answers back down that connection (one answer per request: a second copy is dropped).
 
 Both are driven by the caller's select loop: sockets() lists what to wait for, on_readable(sock) handles one."""
+import os
 import socket
 import struct
 
@@ -76,6 +77,13 @@ class RicSession:
                 self.state = 'open'; changed = self.state
 
 
+def _dev_log(direction, m):
+    """developers only: HMIEMU_DEV_SOMEIPLOG=<file> gets a line for every message the gate passes (method, session, type, return code, the bytes)"""
+    f = os.environ.get('HMIEMU_DEV_SOMEIPLOG')
+    if not f or len(m) < 16: return
+    with open(f, 'a') as o: o.write('%s method %04X session %04X type %02X rc %02X len %d %s\n' % (direction, *struct.unpack('>H', m[2:4]), *struct.unpack('>H', m[10:12]), m[14], m[15], len(m) - 16, m[16:].hex()))
+
+
 class TcpGate:
     def __init__(self, udp_port):
         self.udp_port = udp_port; self.listen = socket.socket(); self.listen.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -94,7 +102,7 @@ class TcpGate:
             try: c, _ = self.listen.accept()
             except BlockingIOError: return
             c.settimeout(1.0); u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.setblocking(False)
-            self.conns[c] = dict(udp=u, buf=b''); self.by_udp[u] = c
+            self.conns[c] = dict(udp=u, buf=b'', waiting=set()); self.by_udp[u] = c
         elif s in self.conns:
             e = self.conns[s]
             try: d = s.recv(65536)
@@ -108,11 +116,18 @@ class TcpGate:
                 if len(e['buf']) < n: break
                 m, e['buf'] = e['buf'][:n], e['buf'][n:]
                 if m[:4] == b'\xff\xff\x80\x00': continue                    # magic cookie
-                e['udp'].sendto(m, ('127.0.0.1', self.udp_port)); self.forwarded += 1
+                _dev_log('>', m); e['waiting'].add((m[2:4], m[8:12])); e['udp'].sendto(m, ('127.0.0.1', self.udp_port)); self.forwarded += 1
         elif s in self.by_udp:
             tcp = self.by_udp[s]
             try: d, _ = s.recvfrom(65536)
             except BlockingIOError: return
+            _dev_log('<', d)
+            # one answer per request: a cluster may answer a request twice (seen on supra-mid), and a writer that waits for the answer to its
+            # next request would take the second copy for a wrong one
+            if len(d) >= 16 and d[14] in (0x80, 0x81):
+                key = (d[2:4], d[8:12]); w = self.conns[tcp]['waiting']
+                if key not in w: return
+                w.discard(key)
             try: tcp.sendall(d); self.answered += 1
             except OSError: self._drop(tcp)
 

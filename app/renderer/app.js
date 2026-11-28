@@ -145,6 +145,7 @@
   }
   function familyName() { return (S.family && (S.family.name || S.family.id)) || ''; }
   function chooseFamily(f) {
+    if (!S.running) { resetScreens(); $('run-log').replaceChildren(); $('run-log').hidden = true; setStatus($('run-text'), ''); }   // the pictures of the last family are not the new one's
     S.family = f; S.doctor = null; S.setupDone = false;
     api.setSettings({ family: f.id });
     ['fam2', 'fam3', 'fam4'].forEach((i) => { $(i).textContent = familyName(); });

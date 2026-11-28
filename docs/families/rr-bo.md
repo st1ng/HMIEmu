@@ -75,7 +75,8 @@ The QEMU binary must be built from the current `boards/qemu` (the live video inp
   the speedometer 0..260 km/h with a needle that follows CAN 1A1 (60 and 100 km/h tried), a right dial with F / H and E / C (fuel level and temperature, needles at the end positions without
   values), trip and total distance (the total "999999" is the placeholder), outside temperature, a clock "--:--". Check-control line as above.
 - **HUD picture**: speed with unit ("101 km/h" for 100 on CAN), a fuel warning symbol and the text "Range --- km. Please refuel.".
-- Not tried: SOME/IP guidance in the HUD, picture-in-picture video (same services as g30-high expected; the HMI version differs), driving the other dials, the warning lamps.
+- SOME/IP guidance (`probe rr-bo guidance`, a right turn into one street at 1.4 km): the HUD draws the street, an arrow and the distance. The instrument display draws none: this HMI's statechart has
+  no guidance panel of the instrument display (g30-high.md, section 7.6; the switch `HMIEMU_DEV_NAVI_BOTH` is refused here). Not tried: picture-in-picture video (same services as g30-high expected; the HMI version differs), driving the other dials, the warning lamps.
 
 ## 6. Renderer: two faults found here
 

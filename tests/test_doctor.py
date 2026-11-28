@@ -13,9 +13,9 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hmiemu import doctor, install, requirements as R   # noqa: E402
 
-FAMILIES = ['mini-f5x-hud', 'mini-f5x-basic', 'bmw-nsi-basic', 'bmw-jci-basic', 'bmw-f3x-6wa', 'bmw-6wb', 'mini-digital', 'g30-mid', 'g30-high', 'rr-bo', 'g-basis-g45', 'hud-03', 'bmw-i8', 'ct-halo']
+FAMILIES = ['mini-f5x-hud', 'mini-f5x-basic', 'bmw-nsi-basic', 'bmw-jci-basic', 'bmw-f3x-6wa', 'bmw-6wb', 'mini-digital', 'g30-mid', 'g30-high', 'rr-bo', 'supra-mid', 'g-basis-g45', 'hud-03', 'bmw-i8', 'ct-halo']
 FR_FAMILIES = {'mini-f5x-hud', 'mini-f5x-basic', 'bmw-nsi-basic', 'bmw-jci-basic', 'bmw-f3x-6wa', 'bmw-6wb', 'hud-03'}
-QEMU_FAMILIES = {'mini-digital', 'g30-mid', 'g30-high', 'rr-bo', 'g-basis-g45', 'mini-f5x-hud', 'bmw-f3x-6wa', 'bmw-i8', 'ct-halo'}
+QEMU_FAMILIES = {'mini-digital', 'g30-mid', 'g30-high', 'rr-bo', 'supra-mid', 'g-basis-g45', 'mini-f5x-hud', 'bmw-f3x-6wa', 'bmw-i8', 'ct-halo'}
 
 
 def ids(family, optional=None):

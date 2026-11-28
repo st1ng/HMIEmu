@@ -17,12 +17,14 @@ from hmiemu.families.g30_high.recipe import py
 
 FAMILY = 'mini-digital'
 UNITS = ('6690', '6691', '6694', '6692')
-DISPLAYS = {(368, 480): 'cluster', (480, 240): 'hud'}      # the centre display and, with the HUD coded (HMIEMU_MINI_HUD=1, docs section 8), the 480 x 240 HUD (HudFbServer_480x240; the unit's other HUD mode, 800 x 480, is not drawn)
-PORTS = ('power', 'most')
+DISPLAYS = {(368, 480): 'cluster', (480, 240): 'hud'}      # the centre display and the 480 x 240 HUD (HudFbServer_480x240; the unit's other HUD mode, 800 x 480, is not drawn): the unit is run coded for the HUD (HMIEMU_MINI_HUD=0 for one without)
+PORTS = ('power', 'most', 'can')
+CAN_BUS = 'link'                                            # the "CAN" port carries the link's messages: the stand-in for the function processor takes the id as the link message's (controls.json)
 GSS_DELAY = 1.0
 FLIP = False
+FLIP_DISPLAYS = ('hud',)                     # the unit draws its HUD for the windscreen optics, upside down against the instrument display: the picture is turned over so that it reads (docs section 8)
 WAKE_ON_CAN = False
-RUNNING_TEXT = 'running; the function processor is a stand-in (configuration, ready and, with HMIEMU_MINI_HUD=1, ignition and HUD status messages only): no vehicle inputs'
+RUNNING_TEXT = 'running; the function processor is a stand-in that plays the configuration, the terminal state, the HUD status and what the controls set (ignition, speed) as link messages'
 ENTRY = 0x10310000
 VERSION = '008_000_000'
 # the kernel's part of 6690 as the boot loader places it (sections .text, .rodata, .data; docs section 2), for version 008_000_000
@@ -83,6 +85,11 @@ def setup_steps(ctx):
 OUTPUTS = ('q_image.bin', 'nand_q.img', 'nor_816.bin', '6690.bin', '6691.bin', '6694.bin', 'qstub.bin', 'atags.bin', 'cfg0.txt')
 
 
+def hud_on():
+    """the unit is coded for the HUD and its HUD status is played (docs/families/mini-digital.md section 8) unless HMIEMU_MINI_HUD is 0"""
+    return os.environ.get('HMIEMU_MINI_HUD', '1') not in ('', '0')
+
+
 def kss_env(r):
     return {}
 
@@ -90,25 +97,28 @@ def kss_env(r):
 def kss_argv(r):
     """the stand-in for the function processor (not the unit's own firmware): configuration, then the two ready messages"""
     import sys
-    cfg = os.path.join(r.dir, 'cfg0.txt')
-    if os.environ.get('HMIEMU_MINI_HUD') or os.environ.get('HMIEMU_MINI_CFG'):    # developers: the HUD coded (configuration byte 42 bit 1, read by the unit at 0x4233FC): the HMI makes its second display;
-        b = bytearray(bytes.fromhex(open(cfg).read().strip()))                          # HMIEMU_MINI_CFG=<index>:<hex byte>[,...] sets other configuration bytes (110 in all; 'all:FF' = every byte)
-        for part in filter(None, os.environ.get('HMIEMU_MINI_CFG', '').split(',')):
-            k, _, v = part.partition(':')
-            if k == 'all': b = bytearray([int(v, 16)] * len(b))
-            else: b[int(k)] = int(v, 16)
-        if os.environ.get('HMIEMU_MINI_HUD'):
-            b[42] |= 2                                                   # HUD installed (signal 0x203)
-            b[60] |= 1                                                   # the HUD frame coded (signal 0x1EE: evFrameHUD_Enable) ...
-            if not b[59]: b[59] = 10                                     # ... with its timing (byte 59 x 100, signal 0x1F0)
-        cfg = os.path.join(r.rd, 'cfg_dev.txt'); open(cfg, 'w').write(b.hex() + '\n')
-    hud = bool(os.environ.get('HMIEMU_MINI_HUD'))
-    # HMIEMU_MINI_HUD=1: what the HMI needs to draw its HUD (docs/families/mini-digital.md section 8): terminal 15 switched on once the HMI is up (the wait ?1910: its first output request to the function processor; message 1720 is the terminal state, bit 0 T30B, 2 TR, 3 T15, 4 T50: the
+    # The configuration the unit is run with: the set-up's all-zero record with the coded parts the HMI needs for its whole picture (docs/families/mini-digital.md section 9,
+    # mini-digital-guidance.md section 6): byte 40 bit 0 and byte 44 bit 2 (the Kombi selection may show navigation in the instrument display; the top and bottom bars of its
+    # picture come with it), and for the HUD byte 42 bit 1 (HUD installed, signal 0x203, read by the unit at 0x4233FC), byte 60 bit 0 (the HUD frame, signal 0x1EE) and byte 59 (its
+    # timing x 100, signal 0x1F0). Developers: HMIEMU_MINI_CFG=<index>:<hex byte>[,...] sets other configuration bytes after these (110 in all; 'all:FF' = every byte).
+    b = bytearray(bytes.fromhex(open(os.path.join(r.dir, 'cfg0.txt')).read().strip()))
+    b[40] |= 1; b[44] |= 4
+    if hud_on():
+        b[42] |= 2; b[60] |= 1
+        if not b[59]: b[59] = 10
+    for part in filter(None, os.environ.get('HMIEMU_MINI_CFG', '').split(',')):
+        k, _, v = part.partition(':')
+        if k == 'all': b = bytearray([int(v, 16)] * len(b))
+        else: b[int(k)] = int(v, 16)
+    cfg = os.path.join(r.rd, 'cfg_dev.txt'); open(cfg, 'w').write(b.hex() + '\n')
+    hud = hud_on()
+    # with the HUD (the default): what the HMI needs to draw its HUD (docs/families/mini-digital.md section 8): terminal 15 switched on once the HMI is up (the wait ?1910: its first output request to the function processor; message 1720 is the terminal state, bit 0 T30B, 2 TR, 3 T15, 4 T50: the
     # HUD stays dark without the T15 change), the display and HUD status messages 1803 / 1985 through start-up, ready, display on (signals 0x57 / 0xF4 -> evHC_Status_*), the HUD position 1A67 / 1A68 (-> evFrameHUD_On)
-    hud_msgs = ['?1910', '+1500', '1720:1d', '+1500', '1803:01', '1985:01', '+2000', '1803:02', '1985:02', '+2000', '1803:03', '1985:03', '+2000', '1a67:05', '1a68:05'] if hud else []
+    ready = ['?1910', '+1500', '1720:1d']          # terminal 15 on once the HMI has started (the Kombi selection 'navigation', link message 1A1D = 0x0400, comes with the head unit's guidance: controls.json, guidance link_on)
+    hud_msgs = ready + (['1803:01', '1985:01', '+2000', '1803:02', '1985:02', '+2000', '1803:03', '1985:03', '+2000', '1a67:05', '1a68:05'] if hud else [])
     extra = [x for x in os.environ.get('HMIEMU_MINI_LINK', '').split(',') if x]      # developers: more link messages after the ready ones ('+MS' pause, 'IDID:DATA', '*MS' cyclic), e.g. +2000,1937:5800 (88 km/h)
     return [sys.executable, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'run', 'minidig_link.py'),
-            os.path.join(r.rd, 'link'), '100000000', '2301:@' + cfg, '+300', '1720:01', '1723:01'] + hud_msgs + extra
+            os.path.join(r.rd, 'link'), '100000000', '2301:@' + cfg, '+300', '1720:01', '1723:01'] + hud_msgs + extra + ['--live=' + os.path.join(r.rd, 'can.in')]
 
 
 def gss_env(r):

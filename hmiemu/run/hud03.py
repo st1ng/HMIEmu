@@ -9,11 +9,17 @@ is what its outputs do.  This module holds
   describe_can    a short description of a frame the unit sends
   Hud03Run        the 'run' command for the family (docs/INTERFACE.md): the FR runner as a child process, the power and CAN ports,
                   the 'outputs' event and <work>/hud-03/out/outputs.json.
+
+The picture the unit shows is the cluster's: in the car the cluster renders the HUD content and sends it to the unit (docs/families/hud-03.md section 7). With a companion
+(recipe.COMPANION: the cluster family that was set up beside it) the run starts that cluster as a second run, hands every CAN frame it receives on to it, and shows the
+cluster's HUD pictures as its own `hud` display.
 """
 import json
 import os
 import select
 import signal
+import socket
+import subprocess
 import sys
 import time
 
@@ -112,10 +118,55 @@ class Hud03Run:
         self.kids = Children(); self.on = False; self.cur_state = None
         self.power = PowerPort(); self.can = CanFileBridge('k-can', _TextEvents(ev))
         self.dec = OutputDecoder(); self.logf = None; self.logpos = 0; self.last_view = None; self.last_emit = 0.0; self.awake = False; self.pending = False; self.last_awake = False
+        self.comp = None; self.frames = 0; self.extra_ports = {}
+
+    def start_companion(self):
+        """the cluster that draws the HUD picture, as a second run (stdin kept open: `run` ends at the end of its input)"""
+        c = getattr(self.rec, 'COMPANION', None)
+        if not c: return
+        fam = c['family']
+        if not os.path.exists(os.path.join(self.args.work, fam, 'setup.json')):
+            self.ev.log('no picture: the cluster %s that draws the HUD picture is not set up (set up hud-03 again)' % fam); return
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        env = dict(os.environ); env['PYTHONPATH'] = root + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+        log = open(os.path.join(self.rd, 'cluster.txt'), 'ab')
+        p = subprocess.Popen([sys.executable, '-m', 'hmiemu', 'run', fam, '--json', '--work', self.args.work], cwd=root, env=env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=log, start_new_session=True)
+        from hmiemu.run.proc import Child
+        self.kids.all.append(Child('cluster ' + fam, p, False))
+        os.set_blocking(p.stdout.fileno(), False)
+        self.comp = dict(p=p, buf=b'', port=None, sock=socket.socket(socket.AF_INET, socket.SOCK_DGRAM), fam=fam)
+        self.can.forward = self.forward_can
+        self.ev.log('the cluster %s draws the HUD picture: it runs beside the unit and gets the same CAN frames' % fam)
+
+    def forward_can(self, d):
+        c = self.comp
+        if c and c['port']:
+            try: c['sock'].sendto(d, ('127.0.0.1', c['port']))
+            except OSError: pass
+
+    def poll_companion(self):
+        c = self.comp
+        if not c: return
+        try: data = os.read(c['p'].stdout.fileno(), 65536)
+        except (BlockingIOError, OSError): data = b''
+        c['buf'] += data
+        while b'\n' in c['buf']:
+            line, c['buf'] = c['buf'].split(b'\n', 1)
+            try: o = json.loads(line)
+            except ValueError: continue
+            e = o.get('event')
+            if e == 'ports' and o.get('can'):
+                c['port'] = o['can'][0]['port']
+                if o.get('most'): self.extra_ports['most'] = o['most']; self.announce()          # the cluster's MOST port is this unit's guidance port
+            elif e == 'frame' and o.get('display') == 'hud':
+                self.frames += 1
+                self.ev.emit('frame', display='hud', n=self.frames, width=o['width'], height=o['height'], path=o['path'])
+            elif e == 'done' and not o.get('ok', True): self.ev.log('the cluster ended: %s' % o.get('error'))
 
     def announce(self):
         p = dict(power=dict(kind='udp', port=self.power.sock.getsockname()[1]),
-                 can=[dict(bus=self.can.bus, kind='udp', port=self.can.sock.getsockname()[1])])
+                 can=[dict(bus=self.can.bus, kind='udp', port=self.can.sock.getsockname()[1])], **self.extra_ports)
         self.ev.emit('ports', **p)
         os.makedirs(self.rd, exist_ok=True)
         with open(os.path.join(self.rd, 'ports.json.tmp'), 'w') as f: json.dump(dict(p, pid=os.getpid()), f)
@@ -141,11 +192,12 @@ class Hud03Run:
         self.kids.start('function processor', [self.frrun, os.path.join(self.dir, r.IMAGE), r.BASE, str(10 ** 15)] + r.FR_ARGS,
                         env=env, cwd=self.dir, log=os.path.join(self.rd, 'fr.txt'))
         self.on = True
+        self.start_companion()
         self.set_state('booting', 'supply on; the unit starts and waits for another node\'s network management')
 
     def power_off(self, why='supply off'):
         if self.on or self.kids.all: self.kids.stop_all()
-        self.can.detach(); self.on = False
+        self.can.detach(); self.on = False; self.comp = None; self.can.forward = None
         self.set_state('stopped', why)
 
     def read_log(self):
@@ -169,6 +221,7 @@ class Hud03Run:
 
     def tick(self, force=False):
         if not self.on: return
+        self.poll_companion()
         changed = self.read_log() or self.pending
         if not self.awake and NM_ID in self.can.ids_tx:
             self.awake = True; changed = True

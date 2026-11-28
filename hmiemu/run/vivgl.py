@@ -11,7 +11,7 @@ the depth test is done when a draw asks for one.
 """
 import ctypes as C, os, struct, sys, zlib
 import numpy as np
-from vivrender import Gpu, tex_rgba, dis, target
+from vivrender import Gpu, tex_rgba, dis, target, Code, sub_end, reach, DONE
 
 FL = C.c_float
 GL_TEXTURE_2D, GL_RGBA, GL_RGBA8, GL_UBYTE, GL_FLOAT, GL_FB, GL_RFB, GL_DFB = 0x0DE1, 0x1908, 0x8058, 0x1401, 0x1406, 0x8D40, 0x8CA8, 0x8CA9
@@ -42,10 +42,14 @@ def context():
 DRAWLOG = open(os.environ['HMIEMU_DEV_DRAWLOG'], 'w') if os.environ.get('HMIEMU_DEV_DRAWLOG') else None   # developers: a line per draw
 
 
-def glsl(code, start, end, frag, ntemp=64):
-    U = 'uf' if frag else 'uv'
-    """Vivante instructions start..end -> GLSL statements (the registers are t[], the uniforms u[]) and the texture units used"""
-    out = []; units = set(); nu = 1; branches = any(code[pc]['op'] == 0x16 for pc in range(start, end + 1))
+def glsl(code, start, end, frag, ntemp=64, base=None, depth=0):
+    """Vivante instructions start..end -> GLSL statements (the registers are t[], the uniforms u[]), the texture units used and the number of
+    uniforms. A `call` is written out in place: the subroutine's statements in a block of their own with a `skip` of their own (`base`: the
+    start of the program the branch targets of this range count from; a subroutine's are absolute)."""
+    U = 'uf' if frag else 'uv'; base = start if base is None else base
+    out = []; units = set(); nu = 1
+    # a statement is carried out when no branch (or an early `ret`) has skipped it: needed as soon as the range has one
+    branches = any(code[pc]['op'] == 0x16 or (code[pc]['op'] == 0x15 and pc != end) for pc in range(start, end + 1))
     for pc in range(start, end + 1):
         i = code[pc]; op = i['op']
         def src(k):
@@ -93,9 +97,16 @@ def glsl(code, start, end, frag, ntemp=64):
         elif op == 0x27: r = 'sign(%s)' % A
         elif op in (7, 8): r = ('dFdx(%s)' if op == 7 else 'dFdy(%s)') % A if frag else 'vec4(0.0)'
         elif op == 0x16:
-            tgt = target(i['imm'], start)
+            tgt = target(i['imm'], base)
             if tgt <= pc: raise SystemExit('backward branch at %d (loop) not supported' % pc)
             st = 'if (%s.x) skip = %d;' % (cnd(), tgt)
+        elif op == 0x14:
+            if depth > 8: raise SystemExit('calls nested too deep at %d' % pc)
+            tgt = target(i['imm'], base)
+            body, bun, bnu = glsl(code, tgt, sub_end(code, tgt), frag, ntemp, 0, depth + 1)
+            units |= set(bun); nu = max(nu, bnu); st = '{ int skip = 0;\n' + body + '\n  }'
+        elif op == 0x15:
+            if pc != end: st = 'skip = %d;' % DONE
         elif op == 0x17:
             if frag: st = 'if (any(%s)) discard;' % cnd()
         elif op in (0x18, 0x19, 0x1B):
@@ -202,12 +213,12 @@ class GlGpu(Gpu):
 
     # ---- shaders ----
     def program(s, vstart, vend, pstart, pend, inregs, outs, outreg):
-        key = (tuple(int(x) for x in s.st[0x3000 + 4 * vstart:0x3004 + 4 * vend]), tuple(int(x) for x in s.st[0x3000 + 4 * pstart:0x3004 + 4 * pend]),
-               tuple(inregs), tuple(outs), outreg)
+        vcode = Code(s.shader); pcode = Code(s.shader)
+        words = lambda pcs: tuple(int(x) for pc in pcs for x in s.st[0x3000 + 4 * pc:0x3004 + 4 * pc])     # with the subroutines the program calls
+        key = (words(reach(vcode, vstart, vend)), words(reach(pcode, pstart, pend)), tuple(inregs), tuple(outs), outreg)
         p = s.prog.get(key)
         if p is not None: return p
         gl = s.gl
-        vcode = {pc: s.shader(pc) for pc in range(vstart, vend + 1)}; pcode = {pc: s.shader(pc) for pc in range(pstart, pend + 1)}
         vb, vun, vnu = glsl(vcode, vstart, vend, False); pb, pun, pnu = glsl(pcode, pstart, pend, True)
         head = '#version 410 core\n'
         smp = lambda un: ''.join('uniform sampler2D s%d;\n' % k for k in un) + 'uniform vec2 ts[16];\n'

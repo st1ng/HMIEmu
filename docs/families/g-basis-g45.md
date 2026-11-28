@@ -10,11 +10,10 @@ structure of the MINI digital cluster ([mini-digital.md](mini-digital.md): SWE1 
 of the G-series clusters ([g30-high.md](g30-high.md)); the family is modelled on `g30-high` (function processor and graphics unit joined by their link),
 with only the graphics unit running so far.
 
-**The Supra.** The Toyota GR Supra (A90, BMW's code J29, KIS series **S18T**) is often named as the car of this cluster, but the PSdZ data we have has no S18T and no J29 chassis at all (4.59.40,
-subset and full archive: 21 series, S18A but no S18T; no `EBR=J29` type, no usage condition that names it; the only J codes, J01, J03 and J05 in series J001, are others). What the database says is [PSDZ.md](../PSDZ.md)
-section 7: `IC_B-G4_5` is built into **G29 (the Z4, which the Supra is built next to and shares its platform with)**, F40 (1 Series), F44 (2 Series Gran Coupe) and, with other
-variants, many later G chassis. Its variant "FSC IC BASIS GEN4.5" belongs to exactly F40, F44 and G29, the variants "2_KMH_B", "2_MPH_B" and "2_US_B" to G29 (series S18A). So the Supra
-cluster being this one is an inference from the platform, not a fact of the data; no unit text names the Supra either.
+**Not the Supra's cluster.** The Toyota GR Supra (A90, BMW's code J29, KIS series S18T) is often named as the car of this cluster. Its own data says otherwise: the Supra's cluster is the part
+`IC_MID-BO_G4`, a unit of the IC High platform (family [`supra-mid`](supra-mid.md); [PSDZ.md](../PSDZ.md) sections 7 and 8). What the database says about `IC_B-G4_5`: it is built into G29 (the Z4,
+the Supra's platform sibling), F40 (1 Series), F44 (2 Series Gran Coupe) and, with other variants, many later G chassis. Its variant "FSC IC BASIS GEN4.5" belongs to exactly F40, F44 and G29, the
+variants "2_KMH_B", "2_MPH_B" and "2_US_B" to G29 (series S18A).
 
 | processor | what | units |
 |---|---|---|

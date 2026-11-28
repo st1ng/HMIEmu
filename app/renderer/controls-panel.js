@@ -186,22 +186,38 @@
   function buildProbe(box) {
     const btn = el('button', { type: 'button', text: 'Start guidance probe' });
     const info = el('span', { class: 'status', text: 'Sends route guidance like a phone would, if the family has it.' });
+    // One fixed manoeuvre the way the user types it; all three empty = the demonstration route that counts down.
+    const dir = el('select', { 'aria-label': 'Manoeuvre', id: 'guid-direction' },
+      el('option', { value: '', text: 'demo route' }), el('option', { value: 'right', text: 'right' }),
+      el('option', { value: 'left', text: 'left' }), el('option', { value: 'straight', text: 'straight' }));
+    // only on a family whose controls say the head unit can choose the display (the MINI digital cluster)
+    const target = el('select', { 'aria-label': 'Display', id: 'guid-target', hidden: true },
+      el('option', { value: '', text: 'instrument display' }), el('option', { value: 'hud', text: 'HUD' }));
+    const street = el('input', { placeholder: 'street', size: 14, spellcheck: false, 'aria-label': 'Street', id: 'guid-street' });
+    const dist = el('input', { placeholder: 'distance, e.g. 1.4km', size: 14, spellcheck: false, 'aria-label': 'Distance', id: 'guid-distance' });
     btn.addEventListener('click', async () => {
       if (st.probe.id !== null) { api.probe.stop(st.probe.id).catch(fail); return; }
       try {
         note(info, 'Asking the core…');
         st.probe.sawDone = false;
-        st.probe.id = await api.probe.run(st.family, ['guidance']);
+        const args = ['guidance'];
+        if (dir.value) args.push('--direction', dir.value);
+        if (street.value.trim()) args.push('--street', street.value.trim());
+        if (dist.value.trim()) args.push('--distance', dist.value.trim());
+        if (target.value) args.push('--target', target.value);
+        st.probe.id = await api.probe.run(st.family, args);
         syncProbe();
       } catch (err) { st.probe.id = null; note(info, err.message, 'bad'); }
     });
-    st.ui.probe = { box, btn, info };
-    box.append(el('div', { class: 'row tight' }, btn, info));
+    st.ui.probe = { box, btn, info, dir, street, dist, target };
+    box.append(el('div', { class: 'row tight' }, dir, street, dist, target), el('div', { class: 'row tight' }, btn, info));
   }
   function syncProbe() {
     const p = st.ui.probe;
     if (!p) return;
     p.btn.textContent = st.probe.id !== null ? 'Stop guidance probe' : 'Start guidance probe';
+    for (const f of [p.dir, p.street, p.dist, p.target]) f.disabled = st.probe.id !== null || st.probe.off;
+    p.target.hidden = !(st.ctl && st.ctl.guidance && st.ctl.guidance.hud_select);
     p.btn.disabled = st.probe.off || (!canSend() && st.probe.id === null && !(st.ports && (st.ports.most || st.ports.someip)));
     p.box.classList.toggle('off', st.probe.off);
   }

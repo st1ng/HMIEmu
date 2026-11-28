@@ -25,6 +25,8 @@ CHASSIS = {
     'I01': 'i3', 'I12': 'i8 Coupe', 'I15': 'i8 Roadster', 'I20': 'iX',
     # MINI
     'F54': 'MINI Clubman', 'F55': 'MINI 5-door', 'F56': 'MINI 3-door', 'F57': 'MINI Convertible', 'F60': 'MINI Countryman',
+    # Toyota (built on a BMW platform, with a BMW development code)
+    'J29': 'Toyota GR Supra',
     # Rolls-Royce
     'RR4': 'Rolls-Royce Ghost', 'RR5': 'Rolls-Royce Wraith', 'RR6': 'Rolls-Royce Dawn', 'RR11': 'Rolls-Royce Phantom',
     'RR12': 'Rolls-Royce Phantom Extended', 'RR31': 'Rolls-Royce Cullinan',

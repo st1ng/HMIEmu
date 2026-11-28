@@ -25,7 +25,7 @@ vehicle series. **HSQLDB** is the database engine (a Java database) whose files 
 `<number>` is 8 hexadecimal digits (for example `0000668e`), `<version>` has three groups of three digits (for example `005_010_007`). Boot loader units have the file name prefix `btld_`
 (for example `btld_00001106`); the flash loader (`flsl`) and other kinds are described the same way (their prefix was not recorded). Series folders seen: `F020`
 (F20 / F30), `F056` (MINI F5x / F60) and `S15A` (G11, G12, G30, G31, G32, G38, with the 2019-on updates). `IC_B-G4_5` is listed in the S15A and S18A databases; `F010` holds the
-F10 data (`KOMBI-FPK_BO`, run as a variant of `bmw-6wb`; `HUD-03`).
+F10 data (`KOMBI-FPK_BO`, run as a variant of `bmw-6wb`; `HUD-03`). `S18T` is the Toyota GR Supra's series; it is not in BMW's data set (see section 8).
 
 ## 3. Reading KIS without the database driver
 
@@ -53,6 +53,7 @@ Part families to look for (the **logistic names** of the units' ECUs; the units 
 | `IC_MID-JCI` | `g30-mid` | "IC MID Evo"; 48 variants in series S15A |
 | `IC_HIGH-BO` (and `IC_HIGH-BO_M`) | `g30-high` | "IC High Evo mit / ohne HUD"; units 161b, 1975, 3313..3316 |
 | `IC_RR-BO` | `rr-bo` | Rolls-Royce (cars RR11, RR12, RR21, RR22, RR31); two variants (RR11_LL, RR11_LL_T) with the same units 51d6..51d9 |
+| `IC_MID-BO_G4` | `supra-mid` | Toyota GR Supra (chassis J29, series S18T; Bosch); variants `IC_MID-BO_G4-IC-APIX_HUD`, `-APIX_NO_HUD`, `-OABR_NO_HUD` (the same units); units 5ffb (function processor), 5ffc, 5ffd, 5ffe (graphics unit), boot loader 5ab0, flash loader 5ffa |
 | `KOMBI-FPK_BO02` | `bmw-i8` | BMW i8 (I12 coupe, I15 roadster; variant `KOMBI-FPK_BO02-KOMBI-IK_FPK`); units 2375 (function processor), 2376 (INTEGRITY kernel and HMI), 2377 (assets) |
 | `IC_B-G4_5` | `g-basis-g45` | "GEN4.5 Basis", series S15A and S18A; units 5d42..5d49, boot loader 5d40 |
 | `HUD-03` | `hud-03` | F07, F10, F11, F12, F13, F25 (variants `HUD-03-HUD-F07_LL`, `-F12_F13_LL_FC`, `-F25_LL`); the application is unit 0705, the boot loader 0704; the unit is the separate head-up display control unit |
@@ -140,12 +141,20 @@ From the 4.59.40 data (chassis codes; one family can take several variants with 
 | `KOMBI-FPK_BO` | none | F01-F03, F06, F07, F10-F13, F15, F16, F18 |
 | `IC_BASIS-CT` | none | F90, G01, G02, G08, G11, G12, G20-G23, G28, G30, G31, G32, G38 |
 
-The **Toyota GR Supra** (BMW code J29) is not in the data we have: its KIS series is **S18T** (as reported, not checked here), and the 4.59.40 data, subset and the full archive alike, has 21 series
-(F001 F010 F020 F025 F056 G045 G070 I001 I020 J001 K001 KE01 KS01 NA05 RR21 S15A S15C S18A U006 X001 XS01) and no S18T; the 2018 and 4.39.20 data have none either. No chassis `J29` is in any
-of them (the J codes there are J01, J03 and J05 of series J001) and no condition names it. Until an `S18T` folder is at hand the Supra's cluster is only taken to be `IC_B-G4_5`, because that part
-is built into the Z4 (G29), the Supra's platform sibling, and into F40 and F44 with the same "GEN4.5" variants; this is an inference. `scan` reads any series folder, so a PSdZ folder with
-`kiswb/S18T` shows the Supra's parts, units and chassis without a change.
+The **Toyota GR Supra** (BMW code J29) is not in BMW's data set: the 4.59.40 data, subset and full archive alike, has 21 series
+(F001 F010 F020 F025 F056 G045 G070 I001 I020 J001 K001 KE01 KS01 NA05 RR21 S15A S15C S18A U006 X001 XS01), the 2018 and 4.39.20 data have no more, and no chassis `J29` is in any
+of them (the J codes there are J01, J03 and J05 of series J001). Its series **S18T** comes with Toyota's own edition of the service software (section 8). There the cluster is the part
+`IC_MID-BO_G4` (three variants, all with the usage condition of chassis J29), family [`supra-mid`](families/supra-mid.md): the IC High platform, not the `IC_B-G4_5` basic cluster of its
+platform sibling, the Z4 (G29).
 
 So a G30 can have the IC High (`g30-high`), the IC Mid (`g30-mid`), the I-Kombi Basis (`IC_BASIS-CT`) or, later, the Gen 4.5 Basis, by option and year. Which one a given car has
 needs its option list (the FA), which the VIN does not carry; IDEmu (`idemu/vin.py`) reads the same `FAHRZEUGTYP` table to turn the VIN's type key into a chassis, and has a chassis
 name table (`idemu/catalog.py`), but nothing that ties a cluster to a car.
+
+## 8. The Toyota GR Supra's data (series S18T)
+
+The Supra's PSdZ data is not part of BMW's data set; it is installed with Toyota's edition of the service software for this car. That installer is a Windows Installer database with
+cabinet files, and the data lies in it as an ordinary `psdzdata` folder (`kiswb/S18T`, `swe/...`, 12 GB) below the program's own folder. To take it out without installing: the database's
+`File`, `Component` and `Directory` tables give every file's key in the cabinets, its name and its folder (the tables are column-wise, strings are numbers into the string pool; a cabinet
+tool extracts the files under their keys). Only the files below `PSdZ/psdzdata` are needed; `scan` then lists one part, `IC_MID-BO_G4`, with chassis J29. The newest version of each unit
+is present as a file (the database names nine older versions of each that are not).

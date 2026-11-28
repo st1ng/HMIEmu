@@ -254,6 +254,11 @@
       "note": "the rev counter shows READY with 3000 1/min sent (engine state 2): not seen to move"
     }
   ],
+  "guidance": {
+    "transport": "someip",
+    "service": "B006",
+    "note": "route guidance as a head unit sends it to the cluster (RICServiceGuidance): a session on the run's SOME/IP port and the guidance writer behind a local TCP gate; the writer is the host build of the head unit software's own sender, not part of HMIEmu (HMIEMU_KOMBI_HOST or <work>/tools/kombi_host/kombi_host); the cluster takes the session about 40 seconds after its start"
+  },
   "not_available": {
     "gear": "the gear or selector message of this family is not known (receive list has 3FD; its layout here is not verified)"
   }

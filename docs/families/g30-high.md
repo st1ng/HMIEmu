@@ -2,8 +2,8 @@
 
 This is the furthest developed of the newer families. Both processors run the real firmware on two QEMU boards,
 joined by their link. The 1920 x 720 instrument display and the 800 x 480 head-up display (HUD) picture are drawn by the firmware, the
-HUD switches itself on, turn-by-turn guidance sent over SOME/IP is drawn in the HUD, and the head unit's picture-in-picture video
-appears in the instrument display or in the HUD. The remaining weaknesses are timing-dependent starts and several stand-in memory contents.
+HUD switches itself on, turn-by-turn guidance sent over SOME/IP is drawn in the HUD (and, with a developer switch, in the instrument display's own
+guidance panel as well, section 7.6), and the head unit's picture-in-picture video appears in the instrument display or in the HUD. The remaining weaknesses are timing-dependent starts and several stand-in memory contents.
 
 Terms: **KSS** and **GSS** are the unit descriptions' names for the function-processor and graphics-processor software. **INTEGRITY** is
 the Green Hills operating system and **address spaces** (VAS) its protected application areas. **Candera** is the user-interface
@@ -161,11 +161,12 @@ The graphics unit answers the same SOME/IP services as the Mid (B006 and others,
 The cluster is 160.48.199.96 on VLAN 73 (tag 0x49) in this 2018 image.
 
 **Guidance and the HUD.** A route sent over the guidance service (a right turn into a street from 300 m down, with the distance's number sent apart from its unit; sending "300 m" as
-text with the unit byte beside it showed "300 m m") is drawn in the HUD: street name and distance (counting down), **no manoeuvre arrow** (not with right, left, half left, half right, tight left, U-turn, roundabout, ramp, destination and straight as the manoeuvre, at 150 m; seen with the `bridge livi` stand-in run of). **Coding decides who draws navigation in the HUD**: the HMI's signal 0x1FD (set at
+text with the unit byte beside it showed "300 m m") is drawn in the HUD: street name and distance (counting down), no manoeuvre arrow in the runs of the `bridge livi` stand-in (not with right, left, half left, half right, tight left, U-turn, roundabout, ramp, destination and straight as the manoeuvre, at 150 m), but
+an arrow left of the distance in the runs of the app's guidance probe (a fixed right turn into one street at 1.4 km; why the two differ is not known). **Coding decides who draws navigation in the HUD**: the HMI's signal 0x1FD (set at
 0x0042F180 from the coding block the graphics unit keeps at 0x010392E8: byte 0x20 bit 2, and the HUD type nibble in byte 0x48) enables the widgets NaviParentHUD, CR (street), DTM
 (distance) and TDA (the HMI's NaviTargetDirectionArrow: one rotating arrow node, the direction to the target, not the manoeuvre pictogram; its own input signal, which the guidance sender does not feed). With the bit clear they get "Disable" and only `evNaviHgPIP_HUD_Enable` comes. The bit is **byte 0x31 bit 2 of the function processor's coding area 0** (image
-0x0112A585), set with HUD navigation coded. With it set, the cluster's own guidance panel on the right stayed empty in the run pictured (guidance in the HUD only); the rev counter's scale
-also differed from earlier pictures (not looked into). (An earlier reading, that the HMI then expects the PiP video in the HUD, was wrong; see section 7.3.)
+0x0112A585), set with HUD navigation coded. With it set the cluster's own guidance panel on the right stays empty (guidance in the HUD only): the HMI's statechart allows the HUD's navigation and that panel only one at a
+time, section 7.6; the rev counter's scale also differed from earlier pictures (not looked into). (An earlier reading, that the HMI then expects the PiP video in the HUD, was wrong; see section 7.3.)
 
 How the HMI's events are wired (for finding the next widget): it registers (signal, event, value) triples with 0x001BEB7E in one long routine (0x00354xxx..0x00355xxx; event numbers are the
 positions in the name list at 0x009B507B plus one); events are queued by 0x00356426 and taken out by 0x0035621E.
@@ -219,6 +220,60 @@ function processor's image (`k_image.bin`); the unit's real storage is an EEPROM
 come from a storage image. With the stamp
 and HUD bits: "HUD switched on, AIC pins on", "HUD PowerMode -> 0x04", the HMI gets byte 0x30 = 0x06, the start-up lamp test is gone and the check-control line reads "Range --- km. Please refuel.".
 Without them: never-coded unit.
+
+### 7.6 The HMI's statechart: the navigation switch between the head-up display and the instrument display
+
+**Which widget shows when** is the HMI's statechart logic, stored as tables in the graphics unit's RAM image: the same engine and table layout as the MINI digital's
+(see [mini-digital-guidance.md](mini-digital-guidance.md), sections 6 and 12). `hmiemu/families/g30_high/statechart.py` finds the tables by their shape and decodes the
+transitions (the same code finds them in the `rr-bo` image: 8,886 transitions, 2,458 states, 5,936 events there; 16,593, 3,835 and 10,236 here). The layout:
+
+- **Event names**: NUL-terminated, first `SE_RESET` (the initial transitions), `SE_NOACTION`, then the external events (2,359 with the two); an event number is the position in
+  this list. Numbers from the end of the list on are internal events that transitions raise (and that the HMI log does not name).
+- **Event table**: right before the names; one 16-bit word per event number plus one; entry e is the number of the first transition of event e and entry e+1 ends it.
+- **Transition index**: right before the event table; one 32-bit word per transition, the start of its record as a count of 16-bit words into the record area. The values are all
+  different and the records lie in another order than the index, without gaps; the area ends where the index starts.
+- **Record**: three header words {required states | forbidden states << 8, guards | targets << 8, actions | raised events << 8}, then the lists in the order required, forbidden,
+  guards, targets, raised events, actions. A transition fires on its event when every required state is active and no forbidden one; it enters its targets.
+- **State names**: NUL-terminated strings "chart.region.state" in the order of the state numbers (the list starts with the three states of the charge-wait chart; starting it at the
+  fourth name shifts every state number by three, which makes the initial transitions look right and everything else wrong). Event number 0's records are the initial
+  configuration.
+- **Which signal raises which event**: the registration routine of section 7.2 (the calls of 0x001BEB7E in 0x00354xxx..0x00356xxx: signal, event, a pointer to the value that
+  means "this event"; the table at 0x00887DC4 holds the values 1, 0, ... as bytes). The signals are read and written with 0x001BEB3C and 0x001BEB30 (signal number in r1).
+
+**The same KombiSelection and HUD selection logic as on the MINI digital, plus a switch that makes them exclusive.** The cluster side: region `Navi` of the chart `TS_KombiSelection`
+(`KS_Navi_Disable` / `KS_Navi_Enable`, events `evKS_NaviDisable` / `evKS_NaviEnable`) follows signal 0x214; signal 0x214 is **bit 1 of signal 5**, the 16-bit "Kombi selection"
+word that comes from the function processor (it read 0x1667 in the lab run). The HUD side: the chart `TS_HudControl` has a region `HudSelection` with the states `Navi.Off` and `Navi.On`
+(events `evHc_HS_NaviOff` / `evHc_HS_NaviOn`) that follows **signal 0x1BF** (1 = navigation is selected for the HUD; the car's iDrive setting "HUD navigation"), and a region `Selection`
+(`evHc_HudSelectionOff` / `evHc_HudSelectionOn`) that follows signal 0x1BD. The availability of the HUD's navigation widgets (`WS_NaviParentHUD`, and with it `WS_NaviCR_HUD` for the street,
+`WS_NaviDTM_HUD` for the distance, `WS_NaviTDA_HUD`) is signal 0x1FD. The function at 0x0042F180 computes signals from the coding data (signal 1) and the Kombi selection (signal 5)
+whenever one of them changes: **0x1FD = coding byte 0x20 bit 2 and (HUD type nibble in byte 0x48 not 0)**, 0x214 = signal 5 bit 1, 0x20E = coding byte 0x13 and 7 equal to 1 (from it 0x30A, the
+cluster navigation's availability), 0x21E = byte 0x25 bit 7 (warnings' availability), 0x215 = byte 0x25 bit 6 (lane guidance's availability).
+
+**`TS_Navi_Switch` (states `KI` = instrument display, `HUD`)** is the switch. It starts in KI and moves to HUD when any of its four triggering events comes while all of these hold:
+the HUD navigation is available (0x1FD = 1), `HudSelection` is `Navi.On` (0x1BF = 1) and the HUD's scene manager is in its normal design or its welcome screen. The triggers are the events of
+0x1FD turning on, of 0x1BF turning to 1 and of the HUD scene entering its normal design or welcome screen, so no order of the inputs avoids it. It moves back to KI when 0x1FD turns off, when 0x1BF
+turns to 0, and when the HUD scene goes black. What the move does: it raises an internal event that **(a) turns the cluster's own guidance logic (`Logic_Navi`: street name, distance and arrow
+in the right dial, and the head unit's picture-in-picture beside it) off**, (b) is one of the triggers of the HUD's navigation logic (`Logic_NaviParentHUD`; the events of 0x1FD, 0x219 and
+0x1BF are its others) and (c) turns on the navigation frame of the HUD (`NaviBracketOn`, which the HUD's guiding-level animations and its picture-in-picture request need). The cluster's logic comes on only with the switch at KI, its availability 0x30A, its
+"on" signal 0x219, `KS_Navi_Enable` (0x214) and the vehicle state driving; the HUD's parent comes on only with 0x1FD, 0x219, `Navi.On` and the same vehicle state; `Navi.Off` turns it
+off again. **So the HMI draws the guidance in the HUD or in the cluster's own panel, never in both**, whatever the coding, the Kombi selection and the head unit send: this is why the guidance
+was in the HUD only while the coding had HUD navigation. (The other cluster navigation widgets, the distance bar and bargraph, the target arrow, the lane guidance and the warnings, have
+availability and "on" signals of their own and do not depend on the switch.)
+
+Read in a run with the coding as the set-up writes it and guidance shown (developer tool `hmiemu/dev/g30high_signals.py --get`; stops the unit, use it late): signal 5 = 0x1667, 0x1BF = 1,
+0x1BD = 1, 0x1FD = 1, 0x214 = 1, 0x30A = 1, 0x219 = 1, 0x304 (HUD enabled) = 1, 0x211 (guiding step) = 0x0C, 0xE0 (HUD status) = 3, the vehicle state 0x60 = 10, 0x206 and 0x20C (distance
+bargraph and distance on) = 1. Every condition of the cluster's panel holds except the switch. A write watchpoint on signal 5, 0x1BD, 0x1BF and 0x214 (`g30high_signals.py --watch`, `--all`) saw no write, not even one that left the value as it was, from 50 s to 170 s into a run: they are
+written once while the units start and stay as the function processor gave them. Which record of the link carries them, and which CAN message of the head unit's iDrive setting makes the function
+processor change 0x1BF, is not known (a watchpoint set before the HMI is up ended the board's process).
+
+**Both at once (developer switch `HMIEMU_DEV_NAVI_BOTH=1`, never used by the app).** No input does it, so the statechart's tables are changed in a copy of the RAM image for the run
+(`statechart.navi_both_patches`, used by `recipe.dev_gpatch`; the set-up's image is not touched): the four transitions that move the switch to HUD require the state HUD, which never holds, and the three
+records that ask for HUD (the frame and its animation requests) accept KI. Seven 16-bit words; the code finds them by the tables' shape. The switch then stays at KI, the cluster's panel and the
+HUD's navigation come on together. `HMIEMU_DEV_GPATCH="<hex HMI virtual address>:<hex bytes> ..."` writes any bytes into the copy (the HMI's virtual address is the offset in the image minus 0x8FF0000).
+Seen with the app, ignition first, revs 1500, speed 79 changed once to 80 after the guidance had settled (end of section 8.3), guidance right into "Sample street" at 1.4 km: the cluster shows the panel
+(street name, distance, arrow) in the right dial's lower part and the HUD the street, the arrow and the distance. Not tried with the head unit's picture-in-picture video; with both on, the
+HMI would ask for both display planes. **`rr-bo`**: the image has the same table layout, but its HMI has no guidance panel of the instrument display at all (no `Logic_Navi` and no `KS_Navi...`: only the
+HUD's navigation widgets), so there is nothing to switch on; `HMIEMU_DEV_NAVI_BOTH` is refused there with a message and the run goes on unchanged (the run with the switch set drew the guidance in the HUD only).
 
 ## 8. The head-up display
 
@@ -281,15 +336,19 @@ on the module's fault state: it is taken from the GPU.
   Sample once at the end, or set breakpoints only late.
 - The HUD stays dark in some runs (the run script repeats those): with the HMI log hook on, nearly always; the HMI's backlight fade-in request (signal 0xDF) then does not reach the driver (the request
   word at RAM 0xDDA8 stays 4) and the status stops at "ready". Guidance runs with the network on were dark twice in seven.
+- About a minute after the guidance appears the HMI stops producing pictures, so the HUD's text can be caught half faded. A change of the speed on CAN lets it go on and finishes the fade; take
+  the pictures after one change (not looked into). A second change a few seconds after the first was not drawn in two runs (the pictures stayed at the first change's value).
 
 ### 8.4 The HMI's events and the power-on welcome
 
-**Looking into the HMI.** `HMIEMU_DEV_GDB=<port> hmiemu run g30-high` opens QEMU's debugger port on the graphics unit (the unit keeps running until a client stops it).
+**Looking into the HMI.** `HMIEMU_DEV_GDB=<port> hmiemu run g30-high` opens QEMU's debugger port on the graphics unit (the unit keeps running until a client stops it); `HMIEMU_DEV_KGDB=<port>` does the same for the function processor.
 `hmiemu/dev/g30high_events.py` attaches and lists every event the HMI posts. Facts it rests on: the HMI's virtual address = offset in `full.bin` minus 0x8FF0000; the events are
 16-bit numbers in a ring of 1000 at 0x02FE2290 (state at 0x02FE2A60), posted by 0x00356426 (r0 = number, lr = the caller) and taken by the pump at 0x00356248 (the Thumb function
 0x0035621E; the first post of a quiet queue wakes it through a semaphore, so **writing into the ring by hand stalls the HMI**: the tool injects by calling the post function from
 the stopped unit). Number = position in the name list at virtual 0x009B507B counted from `SE_RESET` = 0, `SE_NOACTION` = 1, `evBel_DataInvalid` = 2 (checked: the HMI logs
 "Event: <name>" through its log function 0x0013E4A6; the id/name pairs agree). The signal-to-event table walk is at 0x001BEE80 (caller 0x001BEEB8 in the traces).
+`hmiemu/dev/g30high_signals.py` (same debugger port) prints the values of HMI signals (`--get`) or stops at every write to them (`--watch`, with the writer's pc and caller), section 7.6;
+`HMIEMU_DEV_GPATCH` and `HMIEMU_DEV_NAVI_BOTH` (section 7.6) change a copy of the RAM image for a run.
 
 **CAN 03C becomes `evPWF_*`**: vehicle state 1 = `ParkenBN_NinO`, 2 = `ParkenBN_inO`, 3 = `Stand`, 5 = `Wohnen`, 7 = `Pruefen`, 8 = `FahrB_Start`, 10 = `Fahren` (4 and 6 gave no event).
 The cluster shows the state: 1..4 black with the odometer, 5..6 "Set time and date", 7..8 the car picture and the lamp check (rev counter "OFF"), 10 the dials.
@@ -310,7 +369,7 @@ are the only units (PSdZ 4.59.40 has only the empty `.bsw` markers for 3317..331
 
 **Set-up** (`python -m hmiemu setup g30-high --psdz <folder>`, `hmiemu/families/g30_high/recipe.py`) writes into `<work>/g30-high`: the units 3313..3316
 (newest version in the folder), the graphics unit's RAM image with the two patches (`full.bin`), the NAND image and file table (`nand.img`, `flt.bin`;
-needs a Python with unicorn, `HMIEMU_PYTHON`), the NOR image (`nor.bin`), the boot stub and tags, the function processor's image `k_image.bin` and the two
+needs a Python with unicorn: the private environment that `install` makes, or `HMIEMU_PYTHON`), the NOR image (`nor.bin`), the boot stub and tags, the function processor's image `k_image.bin` and the two
 stand-in remote memories. Checked: for 005_010_007 every output is byte for byte what the lab's scripts made (`k_image.bin` differs only in the stamp
 characters and the HUD navigation bit, see below). The coding places (area table, default block, the link's packet time-out `movw r0, #10000` followed by
 `movs r1, #8`) and the projector stand-in's two firmware values (the old-projector routine, the kind-0 record table) are found by their shape, so the
@@ -368,13 +427,16 @@ Open:
   seen in the head-up display at 277 x 160, a little rough but readable. The HUD's **own text ghosts when it changes** (the street name above the picture
   showed several states over each other when the phone's road text alternated between "toward X" and "X"), so this is the HUD's, not the picture's.
   A picture whose text changes **ghosts**: older states stay under newer ones (the head-up display's picture is not cleared between frames in the emulation, or
-  the cluster's blend keeps it; not looked into), so the head-up display's picture is the pictogram alone. **Seen in the instrument display too:** with the HUD navigation bit of the coding cleared (developer switch `HMIEMU_DEV_KPATCH=112a585:02` for one run; the set-up codes it set) the
+  the cluster's blend keeps it; not looked into), so the head-up display's picture is the pictogram alone. **Seen in the instrument display instead of the HUD:** with the HUD navigation bit of the coding cleared (developer switch `HMIEMU_DEV_KPATCH=112a585:02` for one run; the set-up codes it set) the
   cluster asks for selection 1 (620 x 313) and draws the picture in place of the right dial: the phone's cluster map with its route banner, next to the cluster's own street
-  name and distance, a good picture. The phone sends a key frame rarely, so the decoder keeps the last configuration and the frames since the last key frame and
+  name and distance, a good picture (the HUD then gets nothing: section 7.6). The phone sends a key frame rarely, so the decoder keeps the last configuration and the frames since the last key frame and
   starts a restarted ffmpeg with them. Not seen: whether the guiding step passes 2 (the HUD showed no step-3 change), and the real head unit's high-guidance bitmap. The yellow fuel-pump symbol is the check control "Please refuel" (fuel signals not fed), present before any guidance. A red
   telltale (people symbol) left of the speedometer appeared in the runs with video; not looked into. The route-guidance messages' layouts after `ric_initialize`
   are still not described in our documents (the writer owns them), so `probe guidance` answers "not available".
 - The projector's and the display module's real block contents (stand-ins), the light feedback pattern (stand-in), the EEPROM format on serial unit 2
   (coding is a stand-in in the image), the CFI chip's real identity; the NAND builder for versions other than 005_010_007.
-- The path by which the iDrive setting "HUD navigation" reaches the cluster in the car (here it is the coding bit alone).
-- The cluster's own guidance panel stays empty when HUD navigation is coded; the rev counter's scale differed once.
+- The path by which the iDrive setting "HUD navigation" reaches the cluster in the car (here the coding bit gives the HUD's navigation its availability and the function processor's HUD
+  selection, signal 0x1BF, stays 1): which link record carries signal 5, 0x1BD and 0x1BF, and what changes them (section 7.6).
+- Guidance in the HUD and in the cluster's own panel at once works only with the developer switch `HMIEMU_DEV_NAVI_BOTH=1`: the HMI's statechart keeps the two apart (section 7.6). Whether a real
+  G30 with HUD navigation shows the panel as well is not known; this software does not. With both on, the head unit's picture-in-picture (two display planes) was not looked into; `rr-bo` was not run with the switch.
+- The rev counter's scale differed once (a run with the HUD's navigation on).

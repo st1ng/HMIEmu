@@ -1,15 +1,120 @@
 {
   "family": "mini-digital",
   "schema": 1,
-  "buses": [],
+  "buses": [
+    {
+      "name": "link",
+      "port": "can",
+      "bitrate": 0,
+      "note": "not a CAN bus: the unit's function processor is played by a stand-in, and the values arrive as link messages. The identifier of a frame sent to this port is the link message's (1720 terminal state, 1937 speed), the data is its data (docs/families/mini-digital.md section 7)"
+    }
+  ],
   "checksums": {},
-  "messages": [],
-  "signals": [],
+  "messages": [
+    {
+      "name": "terminal_1720",
+      "label": "Terminal state",
+      "bus": "link",
+      "id": "1720",
+      "extended": true,
+      "length": 1,
+      "cycle_ms": 500,
+      "init": "1d",
+      "fields": [
+        {
+          "name": "terminal",
+          "start_bit": 0,
+          "length": 8,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "min": 0,
+          "max": 255,
+          "values": {
+            "1": "terminal 30 only (off)",
+            "29": "terminal 15 on (ignition)"
+          }
+        }
+      ],
+      "note": "the HMI takes a change of the terminal state that comes after its own start; the run itself switches terminal 15 on once the HMI is up"
+    },
+    {
+      "name": "speed_1937",
+      "label": "Vehicle speed",
+      "bus": "link",
+      "id": "1937",
+      "extended": true,
+      "length": 2,
+      "cycle_ms": 500,
+      "init": "0000",
+      "fields": [
+        {
+          "name": "speed",
+          "start_bit": 0,
+          "length": 16,
+          "byte_order": "little",
+          "factor": 1,
+          "offset": 0,
+          "unit": "km/h",
+          "min": 0,
+          "max": 400
+        }
+      ],
+      "note": "two bytes, low byte first: 5800 is 88 km/h (docs/families/mini-digital.md section 7)"
+    }
+  ],
+  "signals": [
+    {
+      "name": "ignition",
+      "label": "Ignition",
+      "kind": "enum",
+      "states": {
+        "on": {
+          "send": [
+            {
+              "message": "terminal_1720",
+              "fields": {
+                "terminal": 29
+              }
+            }
+          ],
+          "note": "terminal 15 on"
+        },
+        "off": {
+          "send": [
+            {
+              "message": "terminal_1720",
+              "fields": {
+                "terminal": 1
+              }
+            }
+          ],
+          "note": "terminal 30 only"
+        }
+      },
+      "verified": false
+    },
+    {
+      "name": "speed",
+      "label": "Speed",
+      "kind": "number",
+      "unit": "km/h",
+      "min": 0,
+      "max": 260,
+      "message": "speed_1937",
+      "field": "speed",
+      "requires": [
+        {
+          "signal": "ignition",
+          "state": "on"
+        }
+      ],
+      "verified": true
+    }
+  ],
   "not_available": {
-    "ignition": "the function processor is not joined: a stand-in plays it on the link (configuration and ready messages only), so the run has no CAN port",
-    "speed": "the function processor is not joined: a stand-in plays it on the link (configuration and ready messages only), so the run has no CAN port",
-    "rpm": "the function processor is not joined: a stand-in plays it on the link (configuration and ready messages only), so the run has no CAN port",
-    "gear": "the function processor is not joined: a stand-in plays it on the link (configuration and ready messages only), so the run has no CAN port"
+    "rpm": "the engine speed is not drawn by the graphics unit: the real cluster's rev counter is a physical needle that the function processor drives (a stand-in plays it here), and no link message for it is known",
+    "gear": "no link message for the gear is known on this family"
   },
   "guidance": {
     "transport": "most",
@@ -30,7 +135,7 @@
       "distance": "03",
       "unit": "04",
       "arrow": "05",
-      "bar": "16"
+      "arrow2": "06"
     },
     "arrow_area": [
       35,
@@ -38,8 +143,17 @@
       85,
       65
     ],
-    "gap_ms": 200,
-    "update_ms": 2000,
-    "note": "the MOST network of this cluster: the head unit's own HUD terminal calls (FBlock 82, instance 0) go to the MOST port unchanged (`bridge idemu mini-digital --raw-most --most-network`); the network master (0x100) and the central registry answers are played here, nothing is drawn from this side (docs/families/mini-digital.md section 7.2)"
+    "gap_ms": 1200,
+    "update_ms": 4000,
+    "note": "the MOST network of this cluster: the head unit's own HUD terminal calls (FBlock 82, instance 0) go to the MOST port unchanged (`bridge idemu mini-digital --raw-most --most-network`). `probe guidance` plays the head unit's sender: the network master (0x100) and the central registry, the answer to the picture-format request 52/CFF (the unit asks once a run, up to a minute or two after its start), then the terminal's calls as the unit takes them: its wrapper refuses every drawing call but takes a batch of them in the function 0x300 Set (inlet `batch`, at most 50 bytes a Set, one every 1.2 s), the arrow in a double buffer (handles 5 and 6) switched with SwitchVisibility 0x20E (docs/families/mini-digital-guidance.md section 12)",
+    "inlet": "batch",
+    "late_s": 120,
+    "link_on": [
+      "1a1d:0004"
+    ],
+    "link_off": [
+      "1a1d:0000"
+    ],
+    "hud_select": "783c"
   }
 }

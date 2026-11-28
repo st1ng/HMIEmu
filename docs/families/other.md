@@ -67,7 +67,7 @@ IK Mid JCI: graphics unit 0766 (ARM, INTEGRITY, load address 0x281E0000) starts 
 - **E-series**: PSdZ data covers F, G and I series only. E-series flash data is the older SP-Daten (files of type `.0PA` and `.0DA` per ECU family), which is part of neither
   ISTA_Standalone 4.39.20 nor either PSdZData set that was available.
 - **MINI 6WB**: no MINI cluster with the 6WB hardware is in either data set (the F056 series lists MINI_B, MINI_M and the Continental / JCI units).
-- **IC_G5-BOX**: listed in the S15A database for other cars; no files were taken out. (`IC_RR-BO` runs: see [rr-bo.md](rr-bo.md).)
+- **IC_G5-BOX**: listed in the S15A database for other cars; no files were taken out. (`IC_RR-BO` runs: see [rr-bo.md](rr-bo.md); the Supra's `IC_MID-BO_G4`: [supra-mid.md](supra-mid.md).)
 
 ## 8. `KOMBI-CT_B_01`: the F2x/F3x basic cluster (round 2)
 

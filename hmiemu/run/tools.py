@@ -2,7 +2,8 @@
 a missing program is reported with the environment variable that names it.
 
   HMIEMU_QEMU    qemu-system-arm built with the boards of boards/qemu (default <work>/tools/qemu/build/qemu-system-arm)
-  HMIEMU_PYTHON  a Python with the unicorn package (set-up steps that run a firmware routine; default: this Python)
+  HMIEMU_PYTHON  a Python with the unicorn, numpy and Pillow packages (default: the private environment <work>/tools/venv that `install` makes;
+                 setup, run, probe and bridge run under it, see cli.switch_python)
   HMIEMU_NRV2B   the NRV2B decompressor built from hmiemu/setup/nrv2b.c (optional: a slower built-in decoder is used without it)
   HMIEMU_FREMU   the FR core (default <work>/tools/fr-emulator), HMIEMU_HUDRUN its HudRun classes (default <work>/tools/hudrun)
 """
@@ -29,7 +30,8 @@ def python_with(module):
             if subprocess.run([exe, '-c', 'import ' + module], capture_output=True, timeout=60).returncode == 0: return exe
         except (OSError, subprocess.TimeoutExpired):
             pass
-    raise Missing('no Python with the %s package (set HMIEMU_PYTHON to one that has it)' % module)
+    raise Missing('no Python with the %s package: install the family\'s requirements first (the app\'s Requirements step, or `install`), which puts it into '
+                  'the private environment <work>/tools/venv; or set HMIEMU_PYTHON to a Python that has it' % module)
 
 
 def this_python_has(*modules):

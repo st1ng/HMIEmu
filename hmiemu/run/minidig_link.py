@@ -11,6 +11,8 @@ The link as the graphics unit's application handles it (Application_VAS 0040F000
   check sum = inverted 16-bit sum of the big-endian words of the first 62 bytes;
 - payload = segments one after another: message id (2 bytes), length, data; long messages start their data with ISO-TP-like
   bytes (1L LL = first frame with total length, 2N = consecutive frame).
+--live=<file>: the run's CAN bridge writes the values the user sets (the app's controls, `probe`) there, one line "<hex id> <hex data>" each; every line is a link message (the id is the
+link message's, 1720 terminal state, 1937 speed) that is sent when its data changed and again once a second.
 Arguments after the time limit: messages to send, as IDID:DATA in hex (for example 170d:01); they go out in the frames exchanged
 when the cluster asks for a transaction, or in one this script asks for itself (request line up) when the link is idle; ids 2xxx are
 sent in the variable-length form. +MS between messages is a pause (cluster time); ?IDID[:DATA] holds the messages after it back until the cluster has sent that message
@@ -64,9 +66,35 @@ class G45Safety:
         d = bytes([0x60, k, self.crc(0x42, mem)]); out.append(bytes([0x22, 0x09, len(d) + 2, 0x10, len(d)]) + d)
         return out
 
+class Live:
+    """values that arrive while the link runs (hmiemu/ports/endpoints.py CanFileBridge writes "<hex id> <hex data>" lines): the newest per id, sent as link messages"""
+    REPEAT = 1.0
+
+    def __init__(self, path):
+        self.path = path; self.f = None; self.pos = 0; self.last = {}
+
+    def poll(self, queue, now):
+        if not self.path: return
+        if self.f is None:
+            if not os.path.exists(self.path): return
+            self.f = open(self.path, 'r')
+        self.f.seek(self.pos)
+        while True:
+            line = self.f.readline()
+            if not line or not line.endswith('\n'): break
+            self.pos = self.f.tell()
+            w = line.split()
+            try: i = int(w[0], 16); d = bytes.fromhex(w[1]) if len(w) > 1 else b''
+            except (ValueError, IndexError): continue
+            if not 0 <= i <= 0xFFFF or i >> 12 == 2 or len(d) > 55: continue          # 2xxx: the variable length form is not live
+            self.last[i] = [d, 0.0]
+        for i, e in self.last.items():
+            if now - e[1] >= self.REPEAT:
+                e[1] = now; queue.append(bytes([i >> 8, i & 255, len(e[0])]) + e[0])
+
 def main():
     pre = sys.argv[1]; limit = float(sys.argv[2]) if len(sys.argv) > 2 else 120
-    queue = []; cyc = []; period = 0; due = 0
+    queue = []; cyc = []; period = 0; due = 0; live = Live(opt('--live='))
     safety = G45Safety(opt('--g45-safety=')) if opt('--g45-safety=') else None
     recover = float(opt('-R', '0') or 0) / 1000; ask = float(opt('-A', '500') or 500) / 1000
     for a in sys.argv[3:]:                                         # IDID:DATA ... (DATA may be @file with hex text)
@@ -98,6 +126,7 @@ def main():
             except BlockingIOError: pass
     idle = time.time(); asked = False; level = '0'; got = set()
     while time.time() < end:
+        live.poll(queue, time.time())
         line = out.readline()
         if not line or not line.endswith('\n'):
             if gw is not None:

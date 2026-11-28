@@ -9,7 +9,7 @@ that the cluster's software reads (docs/PORTS.md, section 6; facts as in hmiemu/
   7      content type 1
   18..19 0F A1 (head-up display) or 0F A2 (instrument display)
   all other bytes 0 (checksums are not checked by this version of the cluster's software)
-The picture starts at row 1, top left: 277 x 160 for the head-up display, 620 x 313 for the instrument display (the sizes the cluster asks for).
+The picture starts at row 1, top left: 277 x 160 for the head-up display, 620 x 313 for the instrument display (the sizes the IC High asks for; the picture is drawn at the size a cluster names in its request).
 
 The picture is a manoeuvre pictogram (the cluster's direction vocabulary of hmiemu/guidance.py's writer: 1 straight, 2 half left, 3 half right,
 4 tight left, 5 tight right, 6 left, 7 right, 8 and 9 U-turn, 10 destination, 14 and 15 roundabout, 25 to 33 ramps and lane changes), the distance
@@ -47,10 +47,10 @@ def strokes(direction):
     return [[(50, 92), (50, 8)]]
 
 
-def render(direction, dist_text, road, plane, font_path=None):
-    """a PIL RGBA picture of the size the cluster asked for (plane 0 or 1)"""
+def render(direction, dist_text, road, plane, font_path=None, size=None):
+    """a PIL RGBA picture of the size the cluster asked for (plane 0 or 1; `size`: the width and height it named, else the plane's usual size)"""
     from PIL import Image, ImageDraw, ImageFont
-    pw, ph = SIZES[plane]; im = Image.new('RGBA', (pw, ph), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    pw, ph = size or SIZES[plane]; im = Image.new('RGBA', (pw, ph), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
     white = (255, 255, 255, 255)
     text = plane == 1                                          # the head-up display draws the road and the distance itself: only the pictogram there
     box = int(ph * 0.86); ox, oy = (int(ph * 0.04), int(ph * 0.06)) if text else ((pw - int(ph * 0.86)) // 2, int(ph * 0.06))
@@ -108,23 +108,27 @@ class VideoFeed:
     def __init__(self, port):
         import socket
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); self.port = port
-        self.n = 0; self.plane = 0; self.requested = False; self.sig = None; self.at = 0.0; self.frames = 0
+        self.n = 0; self.plane = 0; self.size = SIZES[0]; self.requested = False; self.sig = None; self.at = 0.0; self.frames = 0
 
-    def request(self, selection):
+    def request(self, selection, width=None, height=None):
+        """the cluster asks for a picture for a display (selection) of a size: the size it names is drawn when it fits the frame (the IC High asks
+        for 620 x 313 and 277 x 160, the Supra's cluster for 460 x 237), else the display's usual size"""
         self.plane = selection if selection in SIZES else 0; self.requested = True; self.sig = None
+        fits = isinstance(width, int) and isinstance(height, int) and 16 <= width <= W and 16 <= height <= H - 1
+        self.size = (width, height) if fits else SIZES[self.plane]
 
     def update(self, man, now):
         """man: the guidance writer's conversion dict(dir, unit, dist, road), or None when not guiding; True when a frame went out"""
         if not self.requested: return False
-        sig = None if man is None else (man['dir'], self.plane) if self.plane == 0 else (man['dir'], man['dist'], man['unit'], man['road'], self.plane)
+        sig = None if man is None else (man['dir'], self.plane, self.size) if self.plane == 0 else (man['dir'], man['dist'], man['unit'], man['road'], self.plane, self.size)
         if sig == self.sig and (sig is None or now - self.at < 1.0): return False
         if sig is None and self.sig is None: return False
         self.n = self.n % 0xFFFF + 1
         if man is None:
             from PIL import Image
-            im = Image.new('RGBA', SIZES[self.plane], (0, 0, 0, 0))
+            im = Image.new('RGBA', self.size, (0, 0, 0, 0))
         else:
-            im = render(man['dir'], ('%s %s' % (man['dist'], UNIT_TEXT.get(man['unit'], ''))).strip(), man['road'], self.plane)
+            im = render(man['dir'], ('%s %s' % (man['dist'], UNIT_TEXT.get(man['unit'], ''))).strip(), man['road'], self.plane, size=self.size)
         self._emit(frame(im, self.n, self.plane))
         self.sig = sig; self.at = now; self.frames += 1
         return True

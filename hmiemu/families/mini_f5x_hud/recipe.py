@@ -26,12 +26,49 @@ DISPLAYS = {'cluster': 'cluster', 'hud': 'hud'}          # the run's display -> 
 # HUD the content texture (512 x 128) is shown, the picture before the warp for the windscreen optics (the HUD's own frames are mirrored)
 JADE_DISPLAYS = ['cluster=03000000/03012C00', 'hud=036BA000']
 
+# What depends on the unit versions (docs/families/mini-f5x-hud.md sections 7.4, 8.2 and 9): the FR unit 23cb keeps its coding in RAM blocks (the HUD fitted bit is byte 2 of the
+# third block, the poke below sets it); the ARM unit 23c8's MediaLB driver registers an interrupt routine that the board calls directly (JADE_MLB_ISR, the wrapper function that calls
+# the driver's interrupt handler, virtual address = file offset - 0xB0000). Another version of a unit moves them; the set-up records the versions (setup.json) and the run takes the matching places.
+FR_VERSIONS = {'010_003_000': dict(hud_coding=0x32404), '010_006_001': dict(hud_coding=0x32498)}          # 23cb: RAM address of the HUD coding byte (the block list moved up by 0x94)
+ARM_VERSIONS = {'010_002_000': dict(mlb_isr='4ad390'), '010_005_001': dict(mlb_isr='4ada78')}             # 23c8: the MediaLB interrupt routine's wrapper
+# the versions of each unit the set-up accepts without a warning
+VERIFIED = {'23cb': tuple(FR_VERSIONS), '23c8': tuple(ARM_VERSIONS), '23cc': ('010_002_000', '010_005_000'), '23ca': ('010_000_003', '010_003_000')}
+KNOWN_LIMITS = {('23c8', '010_005_001'): "the cluster and the HUD speed run and the MOST network comes up, but route guidance is not drawn in the HUD (the HUD's own state machine was rebuilt in this version: "
+                                        "docs/families/mini-f5x-hud-versions.md section 6). It is drawn with the ARM application 010_002_000 (23c8) and the other units of the older set "
+                                        "(23cb 010_003_000, 23cc 010_002_000, 23ca 010_000_003): set up with a PSdZ data folder that has them"}
+VERIFIED_NOTE = "the MOST stack's interrupt routine (JADE_MLB_ISR) and the coding place belong to the versions in recipe.FR_VERSIONS / ARM_VERSIONS: with others the run keeps the default addresses, which are those of the first version"
+
 # the FR side (frrun): image, base, ticks, periodic interrupts; the link opens at tick 880,000,000 (the ARM side waits for it)
 FR_ARGS = ['40000', '34', '20000', '39', '50000']
 FR_LINK_FROM, FR_LINK_STEP = 880000000, 50000
 FR_ENV = {'HUD_LINK': '70:78:71:72', 'HUD_SPI': '50:18:04::2,58:17:08::2', 'HUD_ENTRY': '40000', 'HUD_IRQ_START': '1000000',
           # held from before the FR side talks: the HUD coding (block 0x32404 = E6, as a car coded with the HUD option; section 7)
           'HUD_POKE': '@915400000,32404=e6'}
+
+
+def unit_versions(vdir):
+    """{'23cb': '010_006_001', ...} as the set-up recorded them (setup.json in the set-up's folder or its parent)"""
+    import json
+    for d in (vdir, os.path.dirname(vdir)):
+        try: steps_ = json.load(open(os.path.join(d, 'setup.json'))).get('steps', {})
+        except (OSError, ValueError): continue
+        out = {v['unit']: v['version'] for v in steps_.values() if isinstance(v, dict) and 'unit' in v and 'version' in v}
+        if out: return out
+    return {}
+
+
+def adapt_env(vdir, fr_env, jade_env):
+    """the FR and ARM environments with the addresses of the unit versions that were set up (unknown versions keep the defaults)"""
+    v = unit_versions(vdir); fr_env = dict(fr_env); jade_env = dict(jade_env)
+    fr = FR_VERSIONS.get(v.get('23cb'))
+    if fr and 'HUD_POKE' in fr_env:
+        head, _, rest = fr_env['HUD_POKE'].partition(',')                     # '@915400000,<address>=e6'
+        fr_env['HUD_POKE'] = '%s,%x=%s' % (head, fr['hud_coding'], rest.partition('=')[2])
+    arm = ARM_VERSIONS.get(v.get('23c8'))
+    if arm: jade_env['JADE_MLB_ISR'] = arm['mlb_isr']
+    return fr_env, jade_env
+
+
 # the ARM side (QEMU board minijade)
 JADE_ENV = {'JADE_TIMER': '14:444444400', 'JADE_GDC': 'F1FC0000:1:0', 'JADE_UART': 'FFF50000:1:15:link', 'JADE_UARTTX': 'FFFE2000:0:25',
             'JADE_I2C': 'FFF56000:1:11,FFF57000:1:12', 'JADE_MLB': 'FFF60000:2:6', 'JADE_MLB_ISR': '4ad390'}

@@ -337,3 +337,18 @@ def test_support_level_matches_run_command():
         assert (f['support'] == 'none') == (f['id'] in run_cmd.NOT_READY), f['id']
         assert f['how'].strip(), f['id']
         assert f['note'].startswith('Works: ') and ('Missing:' in f['note'] or 'Not tried:' in f['note']), f['id']
+
+
+def test_setup_warns_about_other_unit_versions():
+    from hmiemu import setup_cmd
+
+    class Rec:
+        VERIFIED = {'23c8': '010_002_000', '23cb': '010_003_000'}
+        VERIFIED_NOTE = 'note'
+    infos = {'unit_23c8': dict(unit='23c8', version='010_005_001', source='x'), 'unit_23cb': dict(unit='23cb', version='010_003_000', source='y'),
+             'other': None, 'jade_flash': {}}
+    w = setup_cmd.version_warnings(Rec, infos)
+    assert len(w) == 1 and '23c8' in w[0] and '010_005_001' in w[0] and '010_002_000' in w[0] and 'note' in w[0]
+    assert setup_cmd.version_warnings(object(), infos) == []
+    from hmiemu.families.mini_f5x_hud import recipe
+    assert '010_002_000' in recipe.VERIFIED['23c8'] and '010_005_001' in recipe.VERIFIED['23c8']
