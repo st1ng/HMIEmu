@@ -90,5 +90,8 @@ the work was done on, no links to images, no dates (rule 4).
 ## Git
 
 Do not commit or push unless the user asks. Do not add files under the work folder to the repository. End commit messages with the attribution lines the session tells you to use.
-The public branch is `main`. Its history was started clean for the release (one commit under a neutral identity), so do not merge, cherry-pick or push branches from the earlier private history
+The public branch is `main`. Its history was started clean for the release, so do not merge, cherry-pick or push branches from the earlier private history
 (`history`, `history-master`, `cluster/*`): their commits carry names, e-mail addresses and dates. Publish with `git push <url> main` only, never with `--all` or `--mirror`.
+Commits, tags and releases carry the identity and the date the user names: their own GitHub account with the no-reply e-mail address that account provides (never a private address), and the real
+date of the commit. Set it for the command (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL`), not in the repository's configuration. Rule 4 is about the files in the
+repository, not about this metadata. A neutral identity is used only when the user asks for it.
