@@ -125,6 +125,9 @@ def gss_env(r):
     e = dict(MINIDIG_LOG='1', MINIDIG_NAND=os.path.join(r.state, 'nand_q.img'), MINIDIG_LINK=os.path.join(r.rd, 'link'),
              MINIDIG_GPUTRACE=os.path.join(r.rd, 'gt'))
     if getattr(r, 'inic_port', None): e['MINIDIG_INIC'] = str(r.inic_port)               # the MOST interface chip stand-in (MediaLB channels of the board)
+    # the stand-in's messages from the MOST port are delivered one per tick: at the board's default of a second the unit's registry questions (six FBlocks at once,
+    # again every second) are answered too slowly and its start-up stalls in most runs; a quarter of a second makes it reliable (mini-digital-guidance.md section 13)
+    e['MINIDIG_INIC_TICK_MS'] = os.environ.get('MINIDIG_INIC_TICK_MS', '250')
     if os.environ.get('HMIEMU_MINI_VIDEO'):                                              # developers: the video unit's pictures (the unit's own VP8 clips in container 6692: the MINI logo animations, docs section 7.3)
         store = os.path.join(r.dir, 'vpu_store.bin')                                      # decoded with ffmpeg once (about 28 MB), then kept
         if not os.path.exists(store): py('vpu_frames.py', os.path.join(r.dir, '6692.bin'), store)

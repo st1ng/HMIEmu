@@ -159,7 +159,8 @@ come from the port's sender. `probe bmw-6wb guidance` is such a sender (CONTROLS
 - MINI: text goes only into the predefined fields; a picture is at most 128 x 74; the terminal passes drawing calls on only while its layout is 1 or 2, which needs the HUD coding and the
   network up with the navigation answered (family document 8.5); its length checks want the F54's forms (CreateInstance ending in a u16, 227 as `handle, i32, 02`, filled polygons kind 3); the
   answers to calls go by MOST High over the packet channel, which is **not completed** in the emulation, so a sender sees no answer. The 6WB sends answers
-  the same way: without a packet connection the answers are dropped, but the calls are carried out.
+  the same way: without a packet connection the answers are dropped, but the calls are carried out. For the 6WB the runner's INIC stand-in can be the head unit's
+  MOST High end (developer switch `MIPS_INIC_MHP`, [families/bmw-6wb.md](families/bmw-6wb.md) section 8.8); the port itself does not carry packets.
 - 6WB: control messages up to 258 bytes are taken, not 1732: cut bitmaps into segments of 200 bytes. Send messages one at a time; bursts overrun the stack's buffers.
 - Messages sent 0.3 million blocks apart mostly get an error on the MINI; 1.5 million blocks apart they work (the terminal's task rate).
 

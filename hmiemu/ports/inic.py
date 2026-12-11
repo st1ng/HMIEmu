@@ -15,23 +15,26 @@ def icm(fkt, op, data=b''): return pm(0x14, bytes([(fkt >> 4) & 0xFF, ((fkt & 0x
 # follow), then FktID << 4 | OpType, length, data. Without an address it is the chip's own NetBlock (FBlock 01).
 _scf0 = [int(x, 0) for x in os.environ.get('INIC_SCF0', '').split(',') if x]      # developers: INIC_SCF0=0,1,2,..: the flags byte SCF0 of the messages for FBlock 0x82, one value after the other (the default is 1 for every message)
 _scf0_at = [0]
-def mcm(fblock, inst, fkt, op, data=b'', addr=None):
+def mcm(fblock, inst, fkt, op, data=b'', addr=None, telid=0):
     scf0 = 1
     if _scf0 and fblock == 0x82:
         scf0 = _scf0[_scf0_at[0] % len(_scf0)]; _scf0_at[0] += 1
         if LOG: print('inic: SCF0 %02x for %02x/%02x fkt %03x op %x' % (scf0, fblock, inst, fkt, op), flush=True)
     h = bytes([5, scf0, 0x10 | (0x40 if addr is not None else 0)]) + (bytes([addr >> 8, addr & 0xFF]) if addr is not None else b'') + bytes([fblock, inst])
-    body = bytes([(fkt >> 4) & 0xFF, ((fkt & 0xF) << 4) | op, len(data) >> 8, len(data) & 0xFF]) + bytes(data)
+    body = bytes([(fkt >> 4) & 0xFF, ((fkt & 0xF) << 4) | op, telid << 4 | len(data) >> 8, len(data) & 0xFF]) + bytes(data)
     n = 1 + len(h) + len(body)
     return bytes([n >> 8, n & 0xFF, len(h)]) + h + body
 netblock = {0x003: bytes([0x01, 0x60]), 0x004: bytes([0x03, 0x60]), 0x005: b'\0', 0x007: bytes([0x14, 0x0A])}
 def sent(ch, d, block):
     out = []
+    if os.environ.get('INIC_LOG') == '2': print('inic: block %d channel %d: %s' % (block, ch, bytes(d).hex()), flush=True)      # INIC_LOG=2: every port message, commands too
     if len(d) < 5: return out
     fph = d[3]; fifo, typ = (fph >> 3) & 7, (fph >> 1) & 3
     if typ == 0 and d[4] == 0x80: out.append((0, bytes([0, 3, 2, 0x1A, 0x80])))       # sync command -> sync status
     elif typ == 2:
         out.append((2 if ch == 3 else 0, status(fifo, 0x20)))                         # sent; a packet's status comes back on the packet channel
+        if mhp is not None and fifo == 1:
+            mhp.on_out(bytes(d)); out += [(2, m) for m in mhp_out]; del mhp_out[:]
         body = d[3 + d[2]:]
         if LOG: print('inic: block %d from the firmware, channel %d fifo %d: %s' % (block, ch, fifo, bytes(d).hex()), flush=True)
         if fifo == 0 and len(d) >= 6:                                # MCM: decode the header as the firmware does (0x4C2300)
@@ -93,18 +96,50 @@ if os.environ.get('INIC_SCRIPT'):
 # block ('<source> <FBlock> <instance> <FktID> <OpType> [<payload>]'), delivered one a call once the host is attached; the firmware's messages to
 # other devices are written to <prefix>.out. Messages sent much closer together than the terminal's task rate mostly get an error (docs/PORTS.md 4.3).
 live = None
+# INIC_SEGMENT=<n> (developers): a message from the run's MOST port (or INIC_SCRIPT) with more than n data bytes is delivered as MOST segments of at most n bytes (TelID 1 first, 2 middle,
+# 3 last; data byte 0 = TelCnt). The control channel's page holds 50 data bytes; the MINI digital cluster does not take such segments (mini-digital-guidance.md section 13)
+_segment = int(os.environ.get('INIC_SEGMENT', '0') or 0)
 if os.environ.get('INIC_LIVE'):
     import sys
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'run'))     # hmiemu/run (armrun.py sets __file__)
     import livefile
     live = livefile.LiveFile(os.environ['INIC_LIVE'], 16)
+# INIC_MHP=<file> (developers): the stand-in is also the head unit's end of MOST High at 0x100 (hmiemu/run/mhp_peer.py; docs/families/mini-f5x-hud.md section 8.7):
+# it starts the connections the firmware opens to it and acknowledges their blocks, and sends the file's entries once the host is attached, a line each:
+#   <block> h <records hex>                            a batch for the packetizer connection 82.00.300.0 (H: the connection ended (EndTx) after it)
+#   <block> g <fblock>.<instance>.<fkt>.<op> <hex>      one message on a connection of its own, ended (EndTx) after it (G: sent as one packet over several blocks) (priority INIC_MHP_PRIO, default 2; frames of INIC_MHP_GFS bytes, default 1006)
+# what comes back is printed on standard output (mhp in / mhp out)
+mhp = None; mhp_out = []; mhp_script = []
+if os.environ.get('INIC_MHP'):
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'run'))
+    import mhp_peer
+    mhp = mhp_peer.MhpPeer(mhp_out.append, lambda t: print('inic: ' + t, flush=True), frame_size=int(os.environ.get('INIC_MHP_FS', '200')))     # INIC_MHP_FS: the batches' frame size (a block is the receiver's frames per block times it)
+    for l in open(os.environ['INIC_MHP']):
+        q = l.split('#')[0].split()
+        if len(q) >= 3: mhp_script.append((int(q[0]), q[1], q[2:]))
+    mhp_script.sort(key=lambda e: e[0])
 def tick(block):
     out = []
+    while mhp is not None and mhp_script and block >= mhp_script[0][0] and props.get(0x300) == b'\x02':
+        _, k, a = mhp_script.pop(0)
+        if k in 'hH': mhp.send_batch(bytes.fromhex(a[0]), end=(k == 'H'))
+        else: mhp.send_message(tuple(int(x, 16) for x in a[0].split('.')), bytes.fromhex(a[1]), end=True, frame_size=int(os.environ.get('INIC_MHP_GFS', '1006')), prio=int(os.environ.get('INIC_MHP_PRIO', '2')), packet=(k == 'G'))
+    if mhp_out: out += [(2, m) for m in mhp_out]; del mhp_out[:]
     while script and block >= script[0][0] and props.get(0x300) == b'\x02':
-        at, addr, fb, inst, fkt, op, data = script.pop(0); out.append((0, mcm(fb, inst, fkt, op, data, addr)))
+        at, addr, fb, inst, fkt, op, data = script.pop(0)
+        if _segment and len(data) > _segment:                       # developers: segmented as the live messages are (INIC_SEGMENT)
+            parts = [data[i:i + _segment - 1] for i in range(0, len(data), _segment - 1)]
+            for k, part in enumerate(parts): out.append((0, mcm(fb, inst, fkt, op, bytes([k & 0xFF]) + part, addr, 1 if k == 0 else 3 if k == len(parts) - 1 else 2)))
+        else: out.append((0, mcm(fb, inst, fkt, op, data, addr)))
     if live is not None and props.get(0x300) == b'\x02':
         w = live.next(); m = livefile.most_msg(w) if w else None
         if m:
-            src, fb, inst, fkt, op, data = m; out.append((0, mcm(fb, inst, fkt, op, data, src)))
+            src, fb, inst, fkt, op, data = m
+            if _segment and len(data) > _segment:               # developers: a long message as MOST segments (TelID 1 first, 2 middle, 3 last; data byte 0 = TelCnt)
+                parts = [data[i:i + _segment - 1] for i in range(0, len(data), _segment - 1)]
+                for k, part in enumerate(parts):
+                    out.append((0, mcm(fb, inst, fkt, op, bytes([k & 0xFF]) + part, src, 1 if k == 0 else 3 if k == len(parts) - 1 else 2)))
+            else: out.append((0, mcm(fb, inst, fkt, op, data, src)))
             if LOG: print('inic: block %d to the firmware: %x %x/%x %x.%x %s' % (block, src, fb, inst, fkt, op, data.hex()), flush=True)
     return out

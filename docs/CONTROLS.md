@@ -35,7 +35,8 @@ byte 1).
   (the F-series HUD terminal, hmiemu/most_guidance.py): `source` (the sender's MOST address, hex), `fblock` and `instance` of the terminal,
   `names` (`cic` or `nbt`, the element name set, hmiemu/ports/hudterm.py), `dialect` (`6wb` or `f54`: how some calls are laid out), `registry` (the `"<fblock>.<instance>"` the sender answers for in the
   central registry), `handles` (hex: `frame`, `street`, `distance`, `unit`, `arrow`, `bar`), `arrow_box` (width and height of the arrow's
-  surface) or `arrow_area` (`[x0, y0, x1, y1]`, the part of it that shows), `gap_ms` (between two calls), `update_ms` (between two route steps).
+  surface) or `arrow_area` (`[x0, y0, x1, y1]`, the part of it that shows), `gap_ms` (between two calls), `update_ms` (between two route steps); with `inlet` `batch` also `settle_s` (from the cluster's first registry question to the set-up Sets) and
+  `draw_after_s` (the latest start of the drawing after the set-up; it starts as soon as the set-up is out and the cluster has asked for the picture format).
 
 ### 1.1 Message
 

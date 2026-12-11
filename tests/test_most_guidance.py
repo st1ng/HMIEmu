@@ -97,7 +97,7 @@ def test_route_distances_and_arrows():
 
 
 def test_guidance_per_family():
-    assert 'guidance' not in probe.load_controls('bmw-f3x-6wa') and probe.load_controls('bmw-f3x-6wa')['not_available']['guidance']
+    g6 = probe.load_controls('bmw-f3x-6wa'); assert g6['guidance']['dialect'] == 'f54' and 'guidance' not in g6.get('not_available', {})  # the 6WA's MOST HUDTerminal
     g = probe.load_controls('mini-f5x-hud')['guidance']
     assert g['dialect'] == 'f54' and 'guidance' not in probe.load_controls('mini-f5x-hud')['not_available']
     s = most_guidance.Session(g)

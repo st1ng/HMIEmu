@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""jadelive.py <lists.bin> <vram.bin> <vram base hex> <frames dir> <display>=<buffer hex>[/<buffer hex>][:<rows>] ...: pictures of a running QEMU
+"""jadelive.py <lists.bin> <vram.bin> <vram base hex> <frames dir> <display>=<buffer hex>[/<buffer hex>][+<layer hex>][:<rows>] ...: pictures of a running QEMU
 board minijade (boards/qemu/minijade.c) while it runs, for `run` (hmiemu/run_cmd.py FrJadeRun).
 
 The board does not draw: it logs the display lists the software hands the graphics controller (JADE_GDCLOG, records of u32 virtual time in
@@ -9,6 +9,7 @@ run: each new dump is laid into it except where the lists have drawn (the memory
 data, such as glyphs and pictures it writes, comes from the dump), then the lists up to the dump's time are carried out, and each display's
 buffer is written as <frames dir>/<display>_<n>.png. A display with two buffers (double buffering) shows the one drawn last.
 
++<layer hex>: a second layer (16 bits a pixel) laid over the display, its lit pixels in front (the BMW 6WA HUD's picture layer).
 <rows>: only that many rows of the buffer are written. Runs until SIGTERM."""
 import os
 import signal
@@ -21,8 +22,8 @@ from gdc import Gdc, png  # noqa: E402
 
 
 def parse_display(s):
-    name, _, r = s.partition('='); bufs, _, rows = r.partition(':')
-    return name, [int(b, 16) for b in bufs.split('/')], int(rows) if rows else None
+    name, _, r = s.partition('='); bufs, _, rows = r.partition(':'); bufs, _, over = bufs.partition('+')
+    return name, [int(b, 16) for b in bufs.split('/')], int(rows) if rows else None, int(over, 16) if over else None
 
 
 class Live:
@@ -76,12 +77,19 @@ class Live:
 
     def write(self):
         self.n += 1
-        for name, bufs, rows in self.disp:
+        for name, bufs, rows, over in self.disp:
             fb = max(bufs, key=lambda b: self.last.get(b, -1))
             if fb not in self.g.frames: continue
             st, bpp, _y0, y1 = self.g.frames[fb]
             h = rows or (y1 + 1)
             w, h, rgb = self.g.image(fb, st, bpp, h)
+            if over is not None and over in self.g.frames:        # a picture layer laid over the display (BMW 6WA HUD): its lit pixels win
+                ost, obpp = self.g.frames[over][:2]; ow, _oh, orgb = self.g.image(over, ost, obpp, h)
+                if ow == w:
+                    out = bytearray(rgb)
+                    for i in range(0, len(orgb), 3):
+                        if max(orgb[i], orgb[i + 1], orgb[i + 2]) > 24: out[i:i + 3] = orgb[i:i + 3]
+                    rgb = bytes(out)
             key = (fb, hash(rgb))
             if self.written.get(name) == key: continue
             self.written[name] = key

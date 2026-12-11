@@ -35,13 +35,15 @@ def steps_of(a, dialect='6wb'):
             r = s[5:].split(':'); lo, _, hi = r[0].partition('-'); size = r[1] if len(r) > 1 else '8x8'; pos = r[2] if len(r) > 2 else '0,0'; fmt = r[3] if len(r) > 3 else '0x83'; pat = r[4] if len(r) > 4 else 'frame'
             for h in range(int(lo, 16), int(hi or lo, 16) + 1): out += hudterm.calls(['bitmap:0x%X:%s:%s:%s:%s' % (h, pos, size, pat, fmt)], dialect=dialect)
         elif s.startswith('wait:'): out.append(('wait', int(s[5:])))
+        elif s.startswith('mark:'): out.append(('mark', s[5:]))                     # mark:<text>: printed with the time when reached (no pause)
+        elif s.startswith('waitcff:'): out.append(('waitcff', int(s[8:])))          # waitcff:<ms>: hold the next steps until the unit's 52/0 CFF request has been answered (at most ms)
         elif s[:4] in ('set:', 'get:'):                                              # set:<fkt hex>:<data hex>: a property call (operation Set 0, or SetGet 2 for setget:), e.g. set:c01:783c
             out.append((int(s.split(':')[1], 16), bytes.fromhex((s.split(':') + [''])[2]), 0))
         elif s.startswith('stat:'):                                                   # stat:<fblock hex>.<instance hex>:<fkt hex>:<data hex>: a Status message of another FBlock (the head unit's navigation 52/0 ...), as the cluster subscribed to it
             _, fi, f, *h = s.split(':'); out.append((int(f, 16), bytes.fromhex(h[0] if h else ''), 0xC, int(fi.split('.')[0], 16), int(fi.split('.')[1], 16)))
         elif s.startswith('setget:'): out.append((int(s.split(':')[1], 16), bytes.fromhex((s.split(':') + [''])[2]), 2))
         else: out += hudterm.calls([s], dialect=dialect)
-    return [c if len(c) >= 3 or c[0] == 'wait' else (c[0], c[1], 6) for c in out]
+    return [c if len(c) >= 3 or c[0] in ('wait', 'mark', 'waitcff') else (c[0], c[1], 6) for c in out]
 
 
 def main():
@@ -60,15 +62,19 @@ def main():
     src = int(a.source, 16); reg = {tuple(int(x, 16) for x in e.split('.')) for e in a.registry.split(',')}
     calls = steps_of(a.step, a.dialect)
     sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sk.bind(('127.0.0.1', 0)); sk.setblocking(False); dest = ('127.0.0.1', port)
-    t0 = time.time(); asked = None; next_cfg = 0.0; next_call = None; last = '-'; seen = {}; sent = 0
-    print('MOST port %d, %d calls' % (port, sum(1 for c in calls if c[0] != 'wait')), flush=True)
+    t0 = time.time(); asked = None; next_cfg = 0.0; next_call = None; last = '-'; seen = {}; sent = 0; cff = None; hold = None
+    print('MOST port %d, %d calls' % (port, sum(1 for c in calls if c[0] not in ('wait', 'mark', 'waitcff'))), flush=True)
     while time.time() - t0 < a.for_s:
         now = time.time()
         if asked is None and now >= next_cfg: sk.sendto(pack_most(src, 2, 0, 0xA00, 0xC, b'\x01'), dest); next_cfg = now + 2.0
         if asked is not None and next_call is None: next_call = asked + a.settle
-        if next_call is not None and calls and now >= next_call:
+        if hold is not None and (cff is not None or now >= hold):
+            print('%7.2fs === %s' % (now - t0, 'CFF answered, going on' if cff is not None else 'no CFF request; going on'), flush=True); hold = None
+        if next_call is not None and calls and now >= next_call and hold is None:
             f, d, *o = calls.pop(0)
             if f == 'wait': next_call = now + d / 1000.0
+            elif f == 'mark': print('%7.2fs === %s' % (now - t0, d), flush=True)
+            elif f == 'waitcff': hold = now + d / 1000.0
             else:
                 op = o[0]; fb, ins = (o[1], o[2]) if len(o) > 2 else (0x82, a.inst); sk.sendto(pack_most(src, fb, ins, f, op, d), dest); sent += 1; next_call = now + a.gap
                 last = 'C%03X' % f if f >= 0xC00 else '%03X' % f; last += ' ' + d[:6].hex()
@@ -87,7 +93,7 @@ def main():
                 continue
             if fb == 0x52 and fkt == 0xCFF and op == 2:                                      # the unit asks the navigation for its picture format (HUD navigation = a picture): answered 00
                 print('%7.2fs <<< %04X 52/%d CFF %s %s   (answered 00)' % (now - t0, dev, inst, OPS.get(op, op), bytes(data).hex()), flush=True)
-                sk.sendto(pack_most(src, 0x52, inst, 0xCFF, 0xC, b'\x00'), dest); continue
+                sk.sendto(pack_most(src, 0x52, inst, 0xCFF, 0xC, b'\x00'), dest); cff = cff or now; continue
             if dev == src and fb in (0x82,) and op in (6,): continue                    # our own call coming back
             key = (dev, fb, inst, fkt, op, bytes(data))
             seen[key] = seen.get(key, 0) + 1

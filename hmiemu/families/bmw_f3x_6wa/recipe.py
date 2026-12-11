@@ -14,7 +14,7 @@ scripts (run_live.sh, run_play.sh, run_boot.sh) take VARIANT=<id> to use that fo
 
 Run (hmiemu/run_cmd.py FrJadeRun): the FR side on the C runner frrun and the ARM side on the QEMU board minijade, joined by their link socket (two
 serial pairs moved by DMA on both sides), and the live renderer hmiemu/run/jadelive.py, with the settings of run_live.sh (FR=c ARM=qemu LIVE=1).
-This cluster has no MOST interface: the run has power and CAN ports.
+The run has power, CAN and MOST ports: the ARM side carries the MOST stack and the HUD terminal (FBlock 0x82) on MediaLB (docs section 10).
 
 Nothing about the vehicle's own coding or data flash is made here (docs section 5: the calibration block 0x14D000.. is a stand-in in the run script)."""
 import os
@@ -39,13 +39,14 @@ ARM_FILES = (('arm.bin', 0x10040000), ('gfx.bin', 0x10240000))
 FR_IMAGE = 'fr_flat.bin'
 OUTPUTS = ('fr_flat.bin', 'arm.bin', 'gfx.bin', 'jade/flash.txt')
 
-PORTS = ('power', 'can')
-MOST = False
+PORTS = ('power', 'can', 'most')
+MOST = True                                               # the MOST interface chip stand-in for the ARM side's MediaLB (docs section 10)
+INIC_MODEL = 'inic_6wa.py'                                # hmiemu/ports/: what this unit's NetServices needs from the chip (the 50F report)
 DISPLAYS = {'cluster': 'cluster', 'hud': 'hud'}
 # what each display is in the graphics memory (jadelive.py, controller addresses 0x50xxxxxx, 8 bits a pixel written grey): the cluster's display is
 # 640 x 160, content in 502C2000 / 502DB000 (the one drawn last is shown; 50100000 / 50119000 are their masks); the HUD its 512 x 128 content at
 # 50A00000 (509C0000 its mask), the picture before the warp for the windscreen optics
-JADE_DISPLAYS = ['cluster=502C2000/502DB000:160', 'hud=50A00000:128']
+JADE_DISPLAYS = ['cluster=502C2000/502DB000:160', 'hud=50A00000+509E0000:128']   # +509E0000: the HUD's 16-bit picture layer (the MOST terminal's pictures: guidance arrow), laid over the text layer; docs/families/bmw-f3x-6wa.md 10.3
 
 # the FR side (frrun): image, base, ticks, periodic interrupt; the link opens at tick 25,000,000
 FR_ARGS = ['40000', '32', '20000']
@@ -58,7 +59,10 @@ FR_ENV = {'HUD_DMA': '142', 'HUD_LINK': '70:78', 'HUD_ROM': 'bf00-c000', 'HUD_IR
 # the ARM side (QEMU board minijade)
 JADE_ENV = {'JADE_IRC0': 'FFFFFE00', 'JADE_LOW': '1000000', 'JADE_RAM': ','.join(['40000000:8000000', '2000000:100000', '1000000:100000']),
             'JADE_TIMER': '14:39842000', 'JADE_GDC': 'F1FC0000:1:0', 'JADE_UARTTX': ','.join(['FFF43000:1:17', 'FFF44000:1:18']),
-            'JADE_DMA': 'FFFD0000:16:' + ','.join(['FFF43000', 'FFF44000']), 'JADE_DMATMO': ','.join(['FFF4101C:1:13', 'FFF4111C:1:14'])}
+            'JADE_DMA': 'FFFD0000:16:' + ','.join(['FFF43000', 'FFF44000']), 'JADE_DMATMO': ','.join(['FFF4101C:1:13', 'FFF4111C:1:14']),
+            # MediaLB at FFF60000 (the MINI's block), its interrupt source 29 of the second controller (the MINI: third controller, 6); the board's normal interrupt
+            # reaches the driver here (no JADE_MLB_ISR: there is no INTEGRITY on this ARM side)
+            'JADE_MLB': 'FFF60000:1:29'}
 JADE_DUMP = '40000000:4000000'                            # the SDRAM, which the graphics controller sees 0x10000000 higher
 JADE_VBASE = 0x50000000
 JADE_DUMP_MS = 1000

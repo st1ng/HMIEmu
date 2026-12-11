@@ -227,8 +227,13 @@ by one). ACMR0 = 0x1E enables the four channels; the interrupt is **GIC SPI 117*
 
 **The board** (`boards/qemu/minidig.c`): the tables are real; the MDWE masks work as the driver uses them. A transmit page made ready is read (the first two bytes are the port message's length), sent
 to the chip stand-in and completed (DNE set, RDY cleared, the channel's bit in ACSR0, interrupt); the stand-in's answers fill the ready receive pages. `MINIDIG_INIC=<tcp port>` connects the stand-in
-(`hmiemu/ports/inic_server.py`, the line protocol of `boards/qemu/minijade.c`); `MINIDIG_INIC_TICK_MS` (1000) is how often it is asked for its own messages; `MINIDIG_MLB_IRQ` (117);
+(`hmiemu/ports/inic_server.py`, the line protocol of `boards/qemu/minijade.c`); `MINIDIG_INIC_TICK_MS` is how often it is asked for its own messages (the board's default 1000; the recipe sets 250, which the unit's registry start-up needs: [mini-digital-guidance.md](mini-digital-guidance.md) section 13.1); `MINIDIG_MLB_IRQ` (117);
 `MINIDIG_GICLOG=1` logs the enabled interrupts. Without the stand-in the pages stay ready, as before.
+On the asynchronous (packet) channel a page is completed only while the other page is not waiting for the driver (its DONE cleared by the re-arm): the
+driver takes page 0 before page 1 when both are done, so two packets completed at once came out in the wrong order whenever the earlier one sat in page 1
+(a MOST High frame before its block header: dropped, the cluster's "frames of 700 refused" of [mini-digital-guidance.md](mini-digital-guidance.md) section 13;
+fixed). `MINIDIG_MLB_BURST=1` fills every ready page at once, as before. With `MINIDIG_LOG` each received message is logged with its full length
+and the channel's ADT words.
 
 **The chip stand-in** (`hmiemu/ports/inic_minidig.py`, the F-series one in `inic.py` with what this unit's NetServices asks for; same stack, the function names are those of the 6WB's and the Jade's):
 - the unit's first message is the command `C0` (the F-series' sync is `80`): answered with the status `1A C0`;
@@ -237,7 +242,8 @@ to the chip stand-in and completed (DNE set, RDY cleared, the channel's bit in A
   which different layers set when the chip's status they asked for arrives. Sent once, the reports came too early for three of them (0x10, 0x40, 0x80) and after 12 s the unit started over (EHCIState 00, again and again).
   The stand-in repeats the reports once a second, six times: all nine bits, the unit attaches (EHCIState 02) at 2 s;
 - the unit polls the chip's memory (FktID E00, Get, address 0x1000004E, length 1: the workaround "2202") every 400 ms: answered with address, length and a zero byte (bit 5 would start the workaround's fix-up);
-- the unit's other messages (watchdog triggers 309, the settings 303 / 403 / E00 / E01) are acknowledged by the F-series answers. No message ever came on the asynchronous channel.
+- the unit's other messages (watchdog triggers 309, the settings 303 / 403 / E00 / E01) are acknowledged by the F-series answers. On the asynchronous (packet) channel the unit sends the HMI's answers to
+  HUD terminal calls (ResultAck frames, [mini-digital-guidance.md](mini-digital-guidance.md) section 13.2); they come by MOST High on a connection 82.00.203.D; with `INIC_MHP` the stand-in takes and logs them, it does not pass them on.
 
 **The run's MOST port** (`ports.json` / the `ports` event: `most`, UDP, the datagram of `hmiemu/ports/endpoints.py pack_most`): the family's `PORTS` has `most`; `run_cmd.QemuPairRun` starts the chip stand-in before the board
 (`INIC_LIVE=<run>/most`), the stand-in delivers the port's messages once the unit has attached (one every `MINIDIG_INIC_TICK_MS`) and writes what the unit sends to other devices to `<run>/most.out`.
@@ -388,6 +394,9 @@ Open:
 - The other 340 received messages; the real content of the configuration message (110 bytes; zeros are accepted).
 - Depth and stencil in the renderer, the 2D core, the HUD displays, the video unit.
 - The real watchdog service; whether chip Solo / DualLite is right.
+- HUD terminal batches by MOST High (82.00.300.0, one batch a connection) draw polygons of more than 10 points (stand-in `INIC_MHP`, [mini-digital-guidance.md](mini-digital-guidance.md) section 13.2);
+  not yet joined: the run's MOST port and the bridge carry no packets, so a real head unit's transmission type 4 does not reach the unit.
+- A filled polygon whose first point lies inside an upward vertical edge of a clockwise ring stops the HMI for good (section 13.3 there); which task waits for what is not known.
 
 ### 9.1 Set-up and run commands
 

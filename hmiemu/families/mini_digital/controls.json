@@ -143,7 +143,8 @@
       85,
       65
     ],
-    "gap_ms": 1200,
+    "gap_ms": 400,
+    "settle_s": 2,
     "update_ms": 4000,
     "note": "the MOST network of this cluster: the head unit's own HUD terminal calls (FBlock 82, instance 0) go to the MOST port unchanged (`bridge idemu mini-digital --raw-most --most-network`). `probe guidance` plays the head unit's sender: the network master (0x100) and the central registry, the answer to the picture-format request 52/CFF (the unit asks once a run, up to a minute or two after its start), then the terminal's calls as the unit takes them: its wrapper refuses every drawing call but takes a batch of them in the function 0x300 Set (inlet `batch`, at most 50 bytes a Set, one every 1.2 s), the arrow in a double buffer (handles 5 and 6) switched with SwitchVisibility 0x20E (docs/families/mini-digital-guidance.md section 12)",
     "inlet": "batch",

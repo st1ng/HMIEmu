@@ -78,7 +78,7 @@ def test_jadelive_starts_and_stops():
 
 def test_f3x_is_ready_and_holds_the_lab_calibration():
     from hmiemu.families.bmw_f3x_6wa import recipe as f3x
-    assert 'bmw-f3x-6wa' in run_cmd.READY and 'bmw-f3x-6wa' in setup_cmd.READY and not f3x.MOST and recipe.MOST
+    assert 'bmw-f3x-6wa' in run_cmd.READY and 'bmw-f3x-6wa' in setup_cmd.READY and f3x.MOST and recipe.MOST  # the 6WA's MOST HUDTerminal (FBlock 82, unit 110c)
     sh = open(os.path.join(ROOT, 'hmiemu', 'families', 'bmw_f3x_6wa', 'run_live.sh')).read()
     cal = [l for l in sh.splitlines() if l.startswith('CAL=')][0][4:]
     assert f3x.FR_ENV['HUD_POKE'] == cal                                                 # the same 1:1 speed table as the lab script

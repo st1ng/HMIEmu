@@ -150,7 +150,39 @@
   ],
   "not_available": {
     "rpm": "engine speed on this family is not explored",
-    "gear": "gear on this family is not explored",
-    "guidance": "this cluster has no MOST interface (none of its units names a MediaLB driver, MOST NetServices or an FBlock); how navigation reaches its HUD is not known (docs/families/bmw-f3x-6wa.md)"
+    "gear": "gear on this family is not explored"
+  },
+  "guidance": {
+    "transport": "most",
+    "source": "100",
+    "fblock": "82",
+    "instance": "0",
+    "names": "cic",
+    "dialect": "f54",
+    "registry": [
+      "52.0"
+    ],
+    "handles": {
+      "frame": "01",
+      "street": "02",
+      "distance": "03",
+      "unit": "04",
+      "arrow": "05",
+      "bar": "16"
+    },
+    "arrow_area": [
+      35,
+      15,
+      85,
+      65
+    ],
+    "gap_ms": 150,
+    "update_ms": 2000,
+    "note": "the HUD terminal (FBlock 82, instance 0) on the cluster's ARM side, reached over the MOST port and the interface chip stand-in (inic_6wa.py); calls laid out as for the MINI F54 (dialect f54, the first name set), the probe being the network master (0x100) and the navigation (registry 52/00). Handles as the head unit plugin's 6WA profile (street 2, distance 3, unit 4, picture 5); docs/families/bmw-f3x-6wa.md section 10",
+    "status": {
+      "276": "01",
+      "d10": "000000000000000000"
+    },
+    "status_note": "the Status the navigation (FBlock 52, instance 0) gives to the properties the cluster subscribes to after the registry (function 001 Set with the FktID list): 276 = guidance active (one byte), D10 (nine bytes, content not known: zeros). The cluster asked three times in the first 45 s of its time without an answer and the HUD stayed on the speed"
   }
 }

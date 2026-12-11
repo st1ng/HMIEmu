@@ -357,7 +357,7 @@ class FrJadeRun(FrMipsRun):
     """mini-f5x-hud and bmw-f3x-6wa: the FR side on the C FR runner and the ARM side on the QEMU board minijade (boards/qemu/minijade.c), joined by
     their link socket (frrun's HUD_LINK_SOCK listens, the board's JADE_LINK connects; the board waits for it until the FR side has started its link:
     MINI tick 880,000,000, F3x 25,000,000); CAN to the FR side (HUD_CAN_LIVE); on the MINI MOST to the interface chip stand-in that the board's
-    MediaLB asks (hmiemu/ports/inic_server.py serving inic.py with INIC_LIVE); the F3x has no MOST port. Settings in the families' recipe.py. The board logs display lists and writes the graphics memory out every half second of virtual time; the live
+    MediaLB asks (hmiemu/ports/inic_server.py serving inic.py with INIC_LIVE), on the F3x the same with its own chip model (recipe INIC_MODEL, inic_6wa.py). Settings in the families' recipe.py. The board logs display lists and writes the graphics memory out every half second of virtual time; the live
     renderer hmiemu/run/jadelive.py draws them into <name>_<n>.png, and the newest of each display goes to <work>/mini-f5x-hud/out/<display>.png.
     The unit sleeps until bus wake-up."""
 
@@ -401,7 +401,8 @@ class FrJadeRun(FrMipsRun):
                     JADE_DUMP='%s:%s' % (r.JADE_DUMP, os.path.join(self.rd, 'vram.bin')), JADE_DUMP_MS=str(r.JADE_DUMP_MS))
         if r.MOST:
             inic_log = os.path.join(self.rd, 'inic.txt')
-            self.kids.start('MOST interface chip', [sys.executable, os.path.join(RUN_DIR, 'ports', 'inic_server.py'), str(ip)],
+            self.kids.start('MOST interface chip', [sys.executable, os.path.join(RUN_DIR, 'ports', 'inic_server.py'), str(ip)]
+                            + ([os.path.join(RUN_DIR, 'ports', r.INIC_MODEL)] if getattr(r, 'INIC_MODEL', None) else []),      # a family's own chip model (bmw-f3x-6wa)
                             env=dict(INIC_LIVE=os.path.join(self.rd, 'most')), cwd=self.dir, log=inic_log)
             t = time.time()
             while time.time() - t < 10:                       # it serves one connection: the board must not connect before it listens

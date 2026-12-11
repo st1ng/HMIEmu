@@ -379,8 +379,8 @@ error 04.
 **Answers go by the packet channel.** Every result (operation D) is sent with `HMIMostWrapper_MOSTAsyncChannelSendMessage`: MOST High over the
 asynchronous channel, through the packetizer, to the device whose call came last (0x804E63B8). Without a packet connection `PacketSendMsg` finds no
 connection and the answer is dropped; the call itself is carried out (it looks like "no answer"). A real head unit sends its calls over MOST High as
-well, and the cluster opens the connection back (`PacketRxTryOpenBackCon`); the stand-in has no MOST High. The answers can be read at the call
-(0x80256478).
+well, and the cluster opens the connection back (`PacketRxTryOpenBackCon`). The INIC stand-in completes that route with `MIPS_INIC_MHP=1` (section 8.8);
+without it the answers can be read at the call (0x80256478, developer switch `--log-call 80256478:x`).
 
 **Layouts found in the handlers.**
 
@@ -396,18 +396,32 @@ well, and the cluster opens the connection back (`PacketRxTryOpenBackCon`); the 
 - ImageAddBitmap (C05): `handle u16, x u16, y u16, format, segment number, number of segments, one byte`, then the data (0x8017E268). Format 0x81:
   the first segment's data starts with `width u16, height u16`; format 01: the picture has the surface's own size. Segment 1 starts the picture over,
   every segment is appended (up to 135,540 bytes), and the picture is drawn when the segment number reaches the number of segments. Only handles with
-  a bitmap slot take it: 13, 14 (junction view, 250 x 116 by ImageGetSize), 18, 19, 27, 28, 2C, 2D; others are ignored. Each segment is answered
+  a bitmap slot take it: 13, 14 (junction view; where and how large the picture may be is section 8.7), 18, 19, 27, 28, 2C, 2D; others are ignored. Each segment is answered
   on the **control** channel: `handle, 00, segment number` (an unknown format: error 06 04). The data is run-length coded, four bytes a pixel (alpha,
   blue, green, red; alpha 0 = nothing): a count byte with bit 7 = that many times the next pixel, without = that many pixels follow, 0 = end; the GA
   unpacks it itself (operation 110D). **The MOST stack takes control messages of 258 bytes and not of 1732**, so a picture is cut into C05 segments of
   200 bytes.
-- ImageGetSize (C04, `handle, 01`) answers `handle, width, height`: 126 x 77 for the guiding icon, 250 x 27 for the street name.
+- ImageGetSize (C04, `handle` with or without a following `01`: both forms give the same answer) answers `handle u16, width u16, height u16`; every size of the first name set is in section 8.7.
 - ImageSetFillColor (21B) and ImageSetLineColor (218) take an index 0..11 (larger = 10); a table at 0x803B7C50 (three colour tables by a configuration
   value, day and night) turns it into one of 16 colours at 0x8033EA90: 0 black, 1 6894FC, 2 5874AC, 3 70788C, 4 C0C0C0, 5 9C9C9C, 6 2C2C2C, 7 BCBCBC,
   8 B8FC00, 9 and C FC4400, A C43800, B FC0000, D 481400, E nothing, F FCFCFC. `HmiGraph_SetFillColor` stores the pair with the item and
-  `HmiGraph_DrawPolygon` copies it to the polygon (+0x1A0 / +0x1A4). **Yet the list the polygon processor gets always carries 0xFF9C9C9C** (colour 5,
-  what `HmiNavi_Init` sets), whatever index was set; why is open. So a polygon on the cluster's display is always grey, and an arrow on top of the
-  map is invisible.
+  `HmiGraph_DrawPolygon` copies it to the polygon (+0x1A0 / +0x1A4). **Which colour a polygon is drawn in depends on its kind** (run, cluster's display):
+  a kind-2 polygon (draw mode 1) goes to `gal_drawPolygon` with a fixed 0xFF9C9C9C (colour 5, what `HmiNavi_Init` sets; `vGRL_SetColor` is called only with it),
+  so it is always grey; a **kind-3 polygon (draw mode 2) is drawn in the item's own fill colour**: the drawing list reads it with
+  `HmiGraphDraw_NaviItemPool_GetItemFillColor` (day +0x1A0, night +0x1A4) and hands it on (index 8 gave colour D 0x481400, index 0xB colour 9 0xFC4400 by
+  day). A kind-3 polygon reaches the media processor as a list of smoothed edge lines (`0A`: x1, y1, x2, y2 in sixteenths of a pixel, width) and a
+  triangle list (`0D 01 nnnn`: n vertices in whole pixels, three a triangle) in its colour; `mipsrun.py` fills the triangles (the edge lines are not drawn).
+  The closing edge of the outline comes as one plain `09` edge before the triangles; `mipsrun.py` drops it at the `0D` (when it was kept, the closing
+  edges of all the list's polygons were filled even-odd at the `02` as one shape, which striped every picture of several polygons: U-turns, forks, roundabouts).
+  So coloured shapes on the cluster's display, the micro map (30 / 31, 412 x 329) included, are kind-3 polygons.
+  With the emulated unit's configuration the twelve fill indices give only a few colours on the cluster's display (twelve kind-3 rectangles into the micro
+  map, run): mostly orange (FC4400), dark brown (481400) for some, white (FCFCFC) for one, black or nothing for others; the palette's blues and greens are not
+  reached through this configuration's table. A picture in the micro map is therefore a vector drawing in these few colours, at most about 3000 polygons a
+  surface (`HmiGraph_DrawPolygon` refuses more), not a bitmap: C05 to 30 / 31 is ignored, and Road_Icon_11 (18 / 19) clips to its own 305 x 44.
+
+**Function 300 (the batch of the head unit's packetizer, "transmission type 4").** 82/00 lists function 300. A 300 call on the control channel is refused: Set
+(operation 0) gets error 41, SetGet (2) and StartResultAck (6) get error 04, and none of its records is carried out. The batch arrives only over MOST High on the
+packet channel (section 8.8). The ordinary calls on the control channel need no batch here: the 6WB carries them out and answers them (by the packet channel).
 
 **What the firmware needs before it draws.**
 
@@ -457,6 +471,14 @@ without an error, but nothing of it was seen. The micro map (30 31) has no bitma
 Road_Icon_11_1 / 2 (18 19, 305 x 44 on the cluster's display, 250 x 27 on the HUD), Road_Icon_12_1 / 2 (27 28, 250 x 31, HUD), Junction_View_12_1 / 2
 (2C 2D, 184 x 89, HUD). The two of a pair lie in the same place.
 
+**The cluster's display by MOST High (run, second name set, 82/00).** The whole start as one packetizer batch (section 8.8: ReleaseInstance, CreateInstance of
+every NBT name with the handles above, SetVisibility of 17, 18, 1A, 1B, 1C, 1F, line width, fill colour and mode of 1F, the three texts) and an
+AddPolygon into Guiding_Icon_11_1 (1F) in a second batch are all answered (ResultAck) and drawn: the distance and unit and a grey arrow between the dials (the
+street text in 1A was not seen; not checked why). A C05 into Road_Icon_11_1 (18) as MOST High messages (305 x 44 of a map, 16 colours, 7 segments) is
+drawn at the top of the navigation area (display x about 489..794, y about 89..133). **The slot clips to its own 305 x 44**: a 400 x 300 picture at 0, 0
+(43 segments, all answered) shows only its top-left 305 x 44; nothing is written beside or below it, unlike the HUD's junction view (section 8.7). So
+on the cluster's display a picture is at most a 305 x 44 strip; a larger map there would have to be polygons (micro map 30 / 31, 412 x 329).
+
 What an NBT navigation really sends at its start (FrameAddItem and so on) is not known: there is no trace of one.
 
 ### 8.4 Live input
@@ -502,6 +524,177 @@ left to straight with the legs (the old one removed), a probe started again in t
 Not checked: the bar's fill level against the distance (it looked the same at 150 m and 600 m); the cluster's display (the first name set draws
 on the HUD only; the second set needs the NBT coding of section 8.3).
 
+### 8.7 Drawing surface sizes and where a bitmap lands (first name set, 82/00)
+
+The sizes below are the answers of ImageGetSize (C04) after the navigation's start (`hudterm.py setup`: ReleaseInstance, CreateInstance of every first-set name,
+FrameAddItem), read at `HMIMostWrapper_MOSTAsyncChannelSendMessage`. CreateInstance gives the same handles as the MINI F54: TopFrame 01, TopFrame2 0B,
+TopFrame3 10, 1./2.GuidingIcon 05 06, 1./2.JunctionView 13 14 (the rest as in section 8.2). FrameAddItem puts 05..0A, 02, 03, 04 and the bargraph 16 into frame 01,
+0E, 0F, 0D, 0C into frame 0B, and 12, 11, the bargraph 15, 13 and 14 into frame 10.
+
+| handle | name | ImageGetSize | confirmed by drawing |
+|---|---|---|---|
+| 00, FF | (the terminal, no item) | 0 x 0 | - |
+| 01 | TopFrame | 252 x 116 | no (C05 is ignored; frames take no bitmap) |
+| 02 | ComingStreet | 250 x 27 | no (text) |
+| 03 / 11 | Distance / Distance3 | 65 x 23 | no (text) |
+| 04 / 0D / 12 | Unit / Unit2 / Unit3 | 33 x 24 | no (text) |
+| 05 06 / 0E 0F | 1./2.GuidingIcon, 1./2.GuidingIcon2 | 126 x 77 | no (polygons, section 8.6) |
+| 07 08 | 1./2.DecreasingArrow | 120 x 77 | no |
+| 09 0A | 1./2.LaneGuidance | 184 x 17 | no |
+| 0B | TopFrame2 | 146 x 77 | no |
+| 0C | Distance2 | 62 x 20 | no (text) |
+| 10 | TopFrame3 | 252 x 116 | no (C05 is ignored) |
+| 13 14 | 1./2.JunctionView | 250 x 116 | yes, but it is **not a limit**: see below |
+| 15 16 | Bargraph3 / Bargraph | 14 x 54 | no |
+| 17 / 18 19 | (second-set Top_Frame_11 / Road_Icon_11) | 250 x 116 / 250 x 27 | no (answered with the first set too) |
+
+**Where a junction-view picture lands.** The HUD is drawn into a plane of 484 x 240 pixels (section 6.2), which the warp then bends into the HUD's
+frame. A C05 picture at `x, y` in handle 13 is written at plane `(196 + x, 62 + y)`: the junction view's origin is plane (196, 62). Checked with a
+ruler picture (a 1 px ring on the edge and one 4 px in):
+
+- 250 x 116 at 0, 0: whole, ring at plane x 196..445, y 62..177.
+- 254 x 120 at 0, 0 (4 px larger): **whole as well**, ring at x 196..449, y 62..181. The reported size does not clip.
+- The firmware clips only to the plane's right and bottom edges: the blit (operation 110D) gets the plane as its target and `min(width, 484 - 196 - x)`
+  by `min(height, 240 - 62 - y)` as the area written. 512 x 128 at x = 0 shows its first 288 columns; at **x = -158** (as on the F54) it starts at plane x 38 and
+  its first 446 columns are drawn, to the plane's right edge.
+- **484 x 240 at x = -196, y = -62 covers the whole plane**, ring at x 0..483, y 0..239.
+- **Negative x and y work down to -196 and -62**, and no further. Beyond the left or top edge the firmware does not clip: the destination address
+  moves before the plane's start, so columns left of the plane wrap into the previous row's right end and rows above the plane are written into the memory
+  before it (300 x 200 at x = -250, y = -100: the picture's left ring appears at plane x 430, its top rows outside the plane). Keep `x >= -196` and `y >= -62`.
+- The speed is drawn over the picture.
+
+**What reaches the HUD.** The warp's table (484 x 240 entries, one per pixel of the HUD frame, operation 4101) maps the plane's x 2..483 and, bending
+like an arc, y from about 0 at the sides and 13 in the middle down to about 223 at the sides and 236 in the middle (read from the table to about 2 pixels).
+The largest plane rectangle that reaches the frame whole is about x 2..483, y 13..223 (482 x 211), that is C05 at x = -194, y = -49. The plane's outer ring is
+not projected. What the HUD's optics show of the frame is not known.
+
+**A whole-area picture (run).** A 482 x 211 map picture at x = -194, y = -49 (reduced to 8 colours: 41,524 bytes of run-length data, 21 C05 segments
+of 2002 bytes, each one MOST High message, section 8.8) is answered segment by segment and drawn over the whole visible area. Limits and traps:
+- The picture's data must fit the slot's buffer of 135,540 bytes: the same map in full colour is 160,716 bytes; 64 colours 114,332, 32 colours 89,804,
+  full colour at 400 x 175 114,540. On the control channel (about 200 bytes a segment) the segment number byte allows at most 255 segments (about 51 KB).
+- Calls sent while the terminal's set-up is still being taken (a C05 queued right behind the set-up batches) are answered but not drawn.
+- The firmware manages only the slot's own 250 x 116 box: what a picture paints outside it is written into the plane and left there. A second picture into
+  the same slot without more is drawn everywhere except the box (rounded out to plane x 192..447, y 56..183), which keeps the first picture; into the other
+  slot (14) and shown with SwitchVisibility 13 -> 14, its transparent pixels leave the first picture standing outside the box. **RemoveAll (220) on the
+  slot before the next picture** clears it: the next opaque picture is then drawn exactly, pixel for pixel over the whole 482 x 211 (run: the map in
+  4 colours, 31,868 bytes, 16 segments, and in 16 colours, 62,212 bytes, 32 segments).
+- An opaque picture covers the speed digits.
+
+**More than one bitmap and removing items.**
+
+- A second C05 in handle 13 **replaces** the first, with or without ImageRemoveAllItems (220) before it: the page is drawn again with the newest picture
+  only (one 110D a page). The bitmap slot holds one picture.
+- ImageRemoveItem (21F, tried as `handle, 0000`, `handle, 0001`, `handle, 0002` and `handle, 01`) reaches the unit and gets neither an answer nor an error,
+  and removes nothing: the navigation's input handler has no case for 21F (section 8.2's list).
+- Item numbers: no answer names an item. ImageAddPolygon's answer repeats the call (`handle, the two bytes after it, kind, points...`), C05's answer is
+  `handle, 00, segment number`. Whether the two bytes after the handle of 21D are an item number chosen by the sender is not known.
+- A filled polygon in handle 13 (alone or next to a bitmap) is accepted and answered but not drawn.
+
+**Run** (developer switches, for analysis only: `--log-call` reads the answers at the call because they leave by the packet channel, section 8.2; with
+`MIPS_INIC_MHP=1` and `hudterm.py --mhp` they come back over MOST High instead, section 8.8; the control-channel answers are in the MediaLB log of `mips.txt`). A cold boot with these settings takes about 15 seconds with the C runner on the function
+processor's side (`FR=c`) and 60 million blocks; the set-up's calls are done at about 40 million.
+
+    AT=$(python3 hmiemu/ports/hudterm.py --start 12000000 --gap 100000 setup show:0x10,0x13 wait:2000000 size:0x13 raw:C04:0013 \
+         clear:0x13 bitmap:0x13:-158,0:512x128:grid wait:3000000)
+    FR=c LIMIT=280 MIPS_INIC=1 MIPS_INIC_REG=52.0 MIPS_INIC_ANS=52.CFF.2=C:00 MIPS_INIC_AT="$AT" MIPS_MLB_LOG=5000 \
+      EXTRA="--frames <dir> --frames-only hud,hud_flat --log-call 80256478:x" \
+      sh hmiemu/families/bmw_6wb/run_live.sh $PWD/hmiemu/families/bmw_6wb/fpk_can_120.txt <tag> 400000000 60000000
+
+The answers are the `HMIMostWrapper_MOSTAsyncChannelSendMessage(82, 0, C04, D: <handle><width><height>)` lines of `mips.txt`; `hud_flat_end.png` is the
+plane, `hud_end.png` the warped frame. The other checks are the same command with other steps: `bitmap:0x13:0,0:250x116:ruler`, `bitmap:0x13:0,0:254x120:ruler`,
+`bitmap:0x13:-196,-62:484x240:ruler`, two bitmaps in a row, `raw:21F:00130001`, `poly:0x13:...`. The warp table is read with `--dump 834E9AA0:71700:<file>`
+(the table's address is register D of the 4101 lists, `hmiemu/dev/galist.py`). Checked with the F2x / F3x units 004.000.002; the first name set; instance 0.
+
+### 8.8 MOST High and the packetizer ("transmission type 4")
+
+A head unit's "transmission type 4" is its packetizer: calls are bundled into one block and sent over MOST High (the MOST High Protocol, MHP) on the
+asynchronous packet channel. The 6WB carries Microchip's MHP layer (`Mhp*`) with K2L's packetizer (`Packet*`) above it. What follows was read from those
+routines and their tables, and checked by running the INIC stand-in as the head unit's end (`MIPS_INIC_MHP=1`, `hmiemu/run/mhp_peer.py`). The MHP specification
+itself is not public. Microchip's user guide of its MHP service describes only the programming interface.
+
+**Port messages.** As in the OS81050 data sheet (section 4.4.3, MOST Data Packets): from the INIC to the host `PML u16, 05, 0C, TgtDevType, SrcDevID u16, filler,
+length u16, data`; from the host to the INIC `PML u16, 05, 0C, priority, TgtDevID u16, filler, length u16, data`, on the MediaLB packet channels (+0xC0 receive,
++0xE0 transmit). The firmware passes a packet on to MHP when the high nibble of data byte 4 is 8 or 9; other packets are freed (no application takes raw packets).
+
+**Telegram.** The data are laid out as a control message: `FBlockID, InstID, FktID << 4 | OpType (2 bytes), TelID << 12 | TelLen (2 bytes), TelLen bytes`. A
+connection is named by FBlockID.InstID.FktID.OpType and the two addresses. TelID 9 is a command, its first data byte the command code (the firmware's dispatch
+table); TelID 8 is a data frame.
+
+| code | command (the firmware's routine) | data after the code |
+|---|---|---|
+| CA | RequestConnection (sender to receiver) | priority (signed; negative is taken as 127; it must be higher than the receiver's current one: 1 works, 0 does not), frame size u16, one byte |
+| F2 | StartConnection (receiver to sender) | a byte that must not be 0 (0 = refused), frames per block, priority, frame size u16 (the request's, echoed), a rate u16 (the cluster sends 9C40) |
+| FD | ReadyForData (sender to receiver, after F2) | none |
+| FA | Acknowledge (receiver to sender) | last frame number, frames, block sequence; `00 00 <next sequence>` when idle |
+| F1 / F3 | HoldTx / EndTx (sender) | the cluster sends `F1 00 83` after each of its blocks |
+| FB, FC, FE, FF, F0 | Request, EndRx, HoldRx, RequestMulti, AdjustRate | not used here |
+
+**Data frames** (this firmware uses the form with separate bytes): `frame number, frames in the block, payload`. Frame 0 is the block's header: `00, N, 00, acknowledge
+mode (1 = per block), block sequence`. The sequence starts at 0 after ReadyForData and counts up by one a block. Frames 1..N carry up to the frame size each. The
+receiver acknowledges after frame N. The 6WB allows 2 frames a block.
+
+**Who takes a connection.** The receiver looks up a buffer for the connection's FBlockID.InstID.FktID.OpType: first the packetizer's filter table (one entry: FBlock
+82, any instance, function 300, OpType 0), then a diagnosis path (FBlock 0F, functions 400..405), then MOST High messages for the application. Without a taker the
+connection is freed after StartConnection.
+
+**The packetizer.** A block is `length of the records u16`, then records `FktID << 4 | OpType (2 bytes), length u16 (at most 400), data`. Each record is passed to the
+ordinary message interpreter as a message for 82 / the connection's instance (the same records as the MINI digital cluster's batch,
+[mini-digital-guidance.md](mini-digital-guidance.md)). When the packetizer accepts a connection it opens its own back connection to the sender for the answers,
+82.00.300.C (CA with priority 1, frame size 0x3EE, 02), and it decodes the block only once that connection is started. The answers (ResultAck, operation D) come
+back batched in its blocks. **C05 in a batch is refused** with an ErrorAck (`C05`, operation 9, `handle, 03`) on the control channel.
+**How large a batch may be (run).** The packetizer's connection is started with a frame size of at most 1000 (asked for 1006, F2 gives `03E8`), and its
+blocks hold at most about 1000 bytes: a batch of 902 bytes (one frame) was carried out, one of 1,202 bytes (two frames of 1000 and 202) was never
+acknowledged (FA `00 00 01` over and over) and held every later batch on that connection; blocks of two 200-byte frames work. So a batch carries at most
+about 1000 bytes; nothing near 2 KB. Ending the batch connection after a batch (EndTx) does not work here: the cluster then sends no answers on its back
+connection and starts no new connection while that one is open.
+
+**Correction: one call can be about 60 KB.** StartConnection is `F2, frames a block, 2, priority, frame size u16, ...`: the receiver grants
+as many frames a block as its buffer takes (MhpRxTrigger 0x800FD4D0: min(buffer / frame size, 0xFFFF / frame size, 255)). The stand-in took the constant
+byte 2 for the frame count, so it cut every message into blocks of 2 frames, and the receiver handed each block on as a call of its own. With byte 1
+(`hmiemu/run/mhp_peer.py`, `INIC_MHP_FPB` caps it for tests) a whole C05 goes as one block: the 6WB grants 65 frames of 1006 bytes for C05 and drew a
+57.6 KB picture from one call; the MINI F54 HUD grants 59 and drew a 33 KB full-HUD map from one call; the MINI digital cluster grants 61 and drew 4 to
+56 KB from one call each (60 KB, 62 frames, needs a second block and is not drawn). `hudterm.py --mhp-seg <bytes>` sets the C05 size of `--mhp`.
+The text below about 2002 bytes a call describes the old stand-in.
+
+**Other connections: one block = one message.** A connection that is not the packetizer's (nor diagnosis) goes to the MOST High message path (`NHIMH_*`,
+`NHID_OnMHRxMostMessage`), which hands **every block** to the function block as one message of that block's length: a connection 82.00.C05.6 delivers each block
+to `HudTerminal_ImageAddBitmap_ProcessStartResultAck`. Blocks are not joined into a longer message, also not as a multi-block packet: the request's last byte 1 (kept at +14 of the receiver's connection) and the
+headers' third byte marking first, middle and last block (1, 2, 3; 0 = a single block, kept at +37) only drive block counters; the receiver still completes every
+block into a new buffer of up to 0xFFDC bytes and hands it on (checked: the 512 x 128 picture as one C05 over 6 such blocks arrived as 6 calls of 0x7DC bytes,
+and only the first one's rows were drawn). So **2012 bytes a block is the limit of one call**. A larger frame is not granted: asked for frames of 2000 bytes, the cluster's StartConnection gives 1006 (`03EE`), so a 3,990-byte C05 went as two blocks, the second one read as a call of its own (ErrorAck `06 04` or a stray handle) and the picture came out incomplete (run). So **ImageAddBitmap goes over MOST High as C05 segments of up to
+one block each** (2 frames of 1006 bytes = 2012 bytes: the 10-byte C05 header `handle, x, y, format, segment k, of n, 0` and 2002 bytes of picture), instead of the
+control channel's 200-byte segments. Each segment is answered on the control channel as usual (`handle, 00, segment number`). Checked: the 512 x 128 grid at x = -158
+(10.9 KB of run-length data) as **6 segments** drew the same picture as 55 control-channel segments; from the connection request to the last segment's answer took
+about 0.7 million blocks against about 5.6 million for the 55 control messages sent one at a time (emulator blocks, not real time). A second picture on the open
+connection (3 segments) replaced the first. **Priority**: the receiver serves one connection at a time and holds the others (`HoldRx 0081`) while one of the same or a
+higher priority is open; the batch connection stays open, so the bitmap connection needs a higher priority (2 against the batches' 1), or the batch connection must
+be ended first. The cluster's StartConnection for this connection carries 41 as its second byte.
+
+**Sequence that works** (head unit at 0x100; a1 = the stand-in, c = the cluster):
+
+1. a1: `82.00.300.0` CA `01 00C8 00`. c: F2 `05 02 01 00C8 9C40`. c: `82.00.300.C` CA `01 03EE 02`.
+2. a1: F2 `01 02 01 03EE 9C40` on 300.C. c: FD, then its first block (header `00 01 00 01 00`, frame `01 01 0002 FF01`). a1: FA `01 01 00`. c: F1 `00 83`.
+3. a1: FD on 300.0, then a block (header `00 N 00 01 <sequence>`, frames). c: FA `<N> <N> <sequence>`. The records are carried out; the answers come back as blocks on
+   300.C, each acknowledged by a1.
+
+Checked: the whole start-up of the first name set, SetVisibility and ImageGetSize sent as batches (`hudterm.py --mhp`) got every answer back over MOST High (CreateInstance
+`index, 00, handle` for all 22 names, ImageGetSize `0013 00FA 0074`, `0001 00FC 0074`, `0010 00FC 0074`); bitmaps sent as MOST High segments (above) or on the control
+channel drew as in section 8.7. Not known: what the real head unit sends in the fields marked above (its priority, frame size, the F2 byte, the rate) and its timing; the meaning of the
+last byte of CA and of the rate; whether the real cluster's INIC uses the same port-message form (it is the OS81050's).
+
+**Run** (developer switches: `MIPS_INIC_MHP` makes the INIC stand-in the head unit's MOST High end; an `h=<records>` entry of `MIPS_INIC_AT` is one batch, a
+`g<FBlock>.<Inst>.<Fkt>.<Op>=<data>` entry one message on a connection of its own (priority `MIPS_INIC_MHP_PRIO`, default 2; frames of `MIPS_INIC_MHP_FS` bytes,
+default 1006); `hudterm.py --mhp` puts the calls into batches and every C05 segment of 2002 bytes into a `g` entry; the `mhp out` / `mhp in` lines of the MediaLB log in
+`mips.txt` are the commands and the decoded records):
+
+    AT=$(python3 hmiemu/ports/hudterm.py --mhp --start 12000000 --gap 1000000 setup show:0x10,0x13 size:0x13 size:0x01 size:0x10 \
+         bitmap:0x13:-158,0:512x128:grid wait:3000000 bitmap:0x13:0,0:250x116:ruler wait:3000000)
+    FR=c LIMIT=280 MIPS_INIC=1 MIPS_INIC_MHP=1 MIPS_INIC_REG=52.0 MIPS_INIC_ANS=52.CFF.2=C:00 MIPS_INIC_AT="$AT" MIPS_MLB_LOG=20000 \
+      EXTRA="--frames <dir> --frames-only hud,hud_flat" \
+      sh hmiemu/families/bmw_6wb/run_live.sh $PWD/hmiemu/families/bmw_6wb/fpk_can_120.txt <tag> 400000000 50000000
+
+The run's MOST port still carries control messages only; packets from outside (the app, a bridge) do not reach the stand-in.
+
 ## 9. What is held by hand (stand-ins) and why
 
 | held value | why |
@@ -524,8 +717,8 @@ sets; route guidance on the HUD from the MOST port (`probe bmw-6wb guidance`, se
 
 Open:
 
-- Polygon fill colour on the cluster's display (always grey), circles, lines and the third polygon kind, smoothing of polygon edges.
-- Both terminals in one run; the answers over MOST High; the cluster display's own navigation area for the second name set.
+- Circles and lines on the cluster's display; the smoothed edge lines of kind-3 polygons (not drawn by `mipsrun.py`); how many polygons a surface holds (the item pool's limits).
+- Both terminals in one run; MOST High from the run's MOST port (the stand-in speaks it, section 8.8, but the port carries control messages only); the cluster display's own navigation area for the second name set.
 - The check unit's measuring rule; one more edge pixel in the checksum for 0F3 byte 5 = 09.
 - The "HUD mirror drive" (`_HUDHre_handleSeeSaw: Stage 1 has Timed Out`) was not looked at.
 - Check-control texts for units nothing on the bus answers.

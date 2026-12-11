@@ -54,7 +54,7 @@ struct MiniDig {
     MemoryRegion nor, gpmi, apbh, bch, sdma;
     GpuCore gpu[3];
     MemoryRegion mlb; uint32_t mlb_r[0x400];
-    struct Mlb { uint32_t ctr[0x90][4], acsr0, acmr0; int page[64], fd; FILE *in; GQueue *rxq[2]; QEMUTimer *t; qemu_irq irq; uint64_t ntx, nrx; int64_t lasttick, lastgic, tick_ns; } mx;
+    struct Mlb { uint32_t ctr[0x90][4], acsr0, acmr0; int page[64], fd; FILE *in; GQueue *rxq[2]; QEMUTimer *t; qemu_irq irq; uint64_t ntx, nrx; int burst; int64_t lasttick, lastgic, tick_ns; } mx;
     struct Ipu { MiniDig *s; const char *name; uint32_t *r; MemoryRegion mr; qemu_irq irq; QEMUTimer *timer; uint64_t frames;
         uint8_t *cap; size_t capn, caplast; uint64_t capframes; uint32_t caphold, capeba; char *capfile; uint64_t capino; int caplive; } ipu[2];
     QEMUTimer *kick, *boot; int kick_level; qemu_irq req;
@@ -556,12 +556,18 @@ static void mlb_rx_pump(MiniDig *s)
         while (!g_queue_is_empty(s->mx.rxq[q])) {
             int p = s->mx.page[ch]; uint32_t rdy = p ? 0x80000000u : 0x8000u, bd, len; GByteArray *m;
             if (!(adt[1] & rdy)) { break; }
+            /* asynchronous channel: a page completes only when the other one is no longer waiting for the driver (its DNE cleared by the
+             * re-arm). On the bus a packet takes its time, so the driver has taken the last page before the next one is done; filled in one
+             * go, both pages are done at once and the driver takes page 0 first even when page 1 holds the earlier packet - a MOST High
+             * block header in page 1 and its frame in page 0 came out frame first, the frame was dropped and the cluster acknowledged
+             * 0 frames ("frames of 700 never acknowledged", docs/families/mini-digital-guidance.md section 13). MINIDIG_MLB_BURST=1: as before. */
+            if (q == 1 && !s->mx.burst && (adt[1] & (p ? 0x4000u : 0x40000000u))) { break; }
             m = g_queue_pop_head(s->mx.rxq[q]); bd = ((adt[1] >> (16 * p)) & 0x7FF) + 1; len = MIN(m->len, bd);     /* a message longer than the page (64 bytes on the control channel) is cut: the driver takes only the first two pages of a longer one (tried with continuation pages), so long calls must be sent as several short messages */
             address_space_write(&address_space_memory, adt[2 + p], MEMTXATTRS_UNSPECIFIED, m->data, len);
             adt[1] = (adt[1] & ~rdy) | (p ? 0x40000000u : 0x4000u);
             s->mx.page[ch] ^= 1; s->mx.acsr0 |= 1u << ch; s->mx.nrx++;
             if (s->log) { char hx[100] = ""; for (uint32_t i = 0; i < MIN(len, 40); i++) { sprintf(hx + 2 * i, "%02x", m->data[i]); }
-                LOG(s, "mlb: channel %d receives %u bytes into page %d at %08x: %s\n", ch, len, p, adt[2 + p], hx); }
+                LOG(s, "mlb: channel %d receives %u bytes into page %d at %08x (of %u; adt %08x %08x %08x): %s\n", ch, len, p, adt[2 + p], m->len, adt[1], adt[2], adt[3], hx); }
             g_byte_array_free(m, TRUE);
         }
     }
@@ -906,6 +912,7 @@ static void minidig_init(MachineState *machine)
     const char *f = getenv("MINIDIG_NAND");
 
     s->log = getenv("MINIDIG_LOG") != NULL;
+    s->mx.burst = getenv("MINIDIG_MLB_BURST") && atoi(getenv("MINIDIG_MLB_BURST"));
     object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_FSL_IMX6);
     qdev_realize(DEVICE(&s->soc), NULL, &error_fatal);
     memory_region_add_subregion(sys, FSL_IMX6_MMDC_ADDR, machine->ram);

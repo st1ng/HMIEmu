@@ -144,13 +144,25 @@ def test_batch_inlet_waits_for_the_registry_then_sets_up_then_draws():
     out, ev = s.step(1.0 + s.settle + 0.1)
     assert s.state == 'setup' and ev and s.q                                                    # set-up Sets first
     n_setup = len(s.q)
-    # the picture-format request does not start the drawing in this mode, it is only answered
+    # the picture-format request is answered; the drawing waits until the set-up Sets are out, then goes at once
     out, ev = s.on_message((0x100, 0x52, 0, 0xCFF, 2, b''), 5.0)
     assert out and out[0][2] == 0xCFF and s.state == 'setup'
-    s.step(1.0 + s.settle + s.draw_after - 1)
-    assert s.state == 'setup'
-    s.step(1.0 + s.settle + s.draw_after + 0.2)
-    assert s.state == 'session' and len(s.q) > n_setup - 1
+    t = 1.0 + s.settle + 0.2; sent = 0
+    while s.q and sent < n_setup:
+        t += s.gap + 0.01; out, ev = s.step(t); sent += len(out)
+    assert s.state == 'setup' and not s.q                                                       # all set-up Sets sent, the drawing not yet queued
+    out, ev = s.step(t + 0.01)
+    assert s.state == 'session' and s.q and t < 1.0 + s.settle + s.draw_after                  # drawn right after the set-up, long before draw_after
+
+
+def test_batch_inlet_draws_after_draw_after_without_the_format_request():
+    g = probe.load_controls('mini-digital')['guidance']
+    s = most_guidance.Session(g, *most_guidance.fixed_leg('Sample street', 'right', '1.4km'))
+    s.on_message((0x100, 2, 0, 0xA01, 1, bytes([0x52, 0x00])), 1.0)
+    s.step(1.0 + s.settle + 0.1); assert s.state == 'setup'
+    s.q.clear()
+    s.step(1.0 + s.settle + s.draw_after - 1); assert s.state == 'setup'                     # no picture-format request: the drawing waits for draw_after
+    s.step(1.0 + s.settle + s.draw_after + 0.2); assert s.state == 'session'
 
 
 def test_batch_family_switches_the_kombi_selection_on_when_the_network_is_up():

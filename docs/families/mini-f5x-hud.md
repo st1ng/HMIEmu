@@ -429,8 +429,7 @@ the kernel only offers register read / write and buffer calls; the driver is in 
 
 **What still does not work over MOST.** The firmware answers the first call (FBlock 0x82, function 0x200) on the **packet channel**
 (MOST High protocol; a control-channel status does not stop its repeats), to the sender's address, and repeats the packet every few
-seconds. Answers therefore need the MOST High receiver (and sender, since the head unit very probably sends its calls that way)
-in the INIC stand-in. In that state none of a scripted sequence is drawn when sent over the transport (the terminal takes calls about
+seconds. Answers therefore need the MOST High receiver in the INIC stand-in (developer switch `INIC_MHP`, section 8.7). In that state none of a scripted sequence is drawn when sent over the transport (the terminal takes calls about
 1.5 million blocks apart; sent 0.3 million apart most get an error); the direct hand-over is what works (8.3). Not reached: the
 attached state with the network on, the FBlocks' own start-up, and HUD terminal messages arriving this way in the picture.
 
@@ -477,8 +476,8 @@ the 6WB's probe with the arrow in the F54's picture box (35,15)-(85,65).
 defaults and 25 s of virtual time "Ringstrasse 60 m", left arrow, bar. One run of 16.5 s with the defaults ended with only the speed in the
 HUD (the calls were all delivered; why nothing showed was not found).
 
-Still open: the terminal's answers go by MOST High on the packet channel, which the stand-in does not acknowledge, so the firmware resends
-its first answers (to 203 and 200) over and over and a sender sees none of them; the picture is written only at the end of a run.
+The terminal's answers go by MOST High on the packet channel; the stand-in takes them only with the developer switch `INIC_MHP` (section 8.7); otherwise
+the firmware resends its first answers (to 203 and 200) over and over and a sender sees none of them. The picture is written only at the end of a run.
 
 ### 8.6 Set-up and run
 
@@ -496,6 +495,73 @@ until its link opens, then the first pictures come; the HUD showed "81" with "Ri
 straight arrow; the cluster display the check-control messages of blank memories. 170 seconds of the run gave 30 s of virtual time (other emulators were
 running on the machine), 9 cluster and 28 HUD pictures; the run stopped with all its processes on end of input. The guidance probe paces the MINI at one
 call every 200 ms and a route step every 2 s (its calls still wait in the stand-in when the run is slower than real time).
+
+### 8.7 MOST High: answers, and calls as single MOST High messages
+
+The ARM side speaks MOST High (the MOST High Protocol, MHP) on the MediaLB packet channels exactly as the BMW 6WB does ([bmw-6wb.md](bmw-6wb.md) section 8.8: the
+port-message form of MOST Data Packets, telegrams laid out as control messages, TelID 9 commands CA RequestConnection, F2 StartConnection, FD ReadyForData, FA
+Acknowledge, F1 HoldTx, F3 EndTx, TelID 8 data frames `frame number, frames in the block, payload`). With `INIC_MHP=<file>` the INIC stand-in (hmiemu/ports/inic.py)
+is the head unit's end at 0x100 (hmiemu/run/mhp_peer.py): it starts the connections the firmware opens to it, acknowledges their blocks and logs what comes back,
+and it sends the file's entries as MOST High messages.
+
+**Answers.** The terminal's answers come in the packetizer's blocks (`length of the records u16`, then records `FktID << 4 | OpType, length u16, data`) on **one
+connection the cluster opens to the sender, named after its first answer** (82.00.203.D in these runs: the answer to ReleaseInstance; CA `01 03EE 02`, as the 6WB).
+Several answers share a block. The answers to calls that arrived on the control channel come this way too.
+
+**Calls as single MOST High messages.** A call sent as one MOST High message on a connection of its own, named after the call (82.00.<FktID>.6 from 0x100, priority 2,
+frames of 1006 bytes, ended with EndTx after the message), is taken and carried out: the cluster starts it with F2 `06 02 02 03EE 03E8` (`3B 02 02 03EE 03E8` for
+C05), acknowledges the block, and the answer comes on the answer connection above. Checked with ImageGetSize (`0013`, the handle alone: `C04.D 0013 00FA 0074`,
+250 x 116), SetVisibility (204) and SwitchVisibility (20E), and ImageAddBitmap. A connection left open holds the next one of the same priority (HoldRx `0081`);
+ending each message's connection avoids that.
+
+**Correction: one call can be about 60 KB.** StartConnection is `F2, frames a block, 2, priority, frame size u16, ...`: the receiver grants
+as many frames a block as its buffer takes (MhpRxTrigger 0x800FD4D0: min(buffer / frame size, 0xFFFF / frame size, 255)). The stand-in took the constant
+byte 2 for the frame count, so it cut every message into blocks of 2 frames, and the receiver handed each block on as a call of its own. With byte 1
+(`hmiemu/run/mhp_peer.py`, `INIC_MHP_FPB` caps it for tests) a whole C05 goes as one block: the 6WB grants 65 frames of 1006 bytes for C05 and drew a
+57.6 KB picture from one call; the MINI F54 HUD grants 59 and drew a 33 KB full-HUD map from one call; the MINI digital cluster grants 61 and drew 4 to
+56 KB from one call each (60 KB, 62 frames, needs a second block and is not drawn). `hudterm.py --mhp-seg <bytes>` sets the C05 size of `--mhp`.
+The text below about 2002 bytes a call describes the old stand-in.
+
+**ImageAddBitmap (C05) over MOST High.** One MOST High message (one block of 2 frames) is one C05 call, so a segment can carry 2002 bytes of picture instead of
+the control channel's few dozen. A longer call does not go: sent as one packet over three blocks (the request's last byte 1, blocks marked first, middle, last, as in
+[bmw-6wb.md](bmw-6wb.md) section 8.8), all three blocks were acknowledged but only the first became a C05 call (one answer; the picture stopped at row 45). The car's form was used: format 0x83, 16-bit run-length pixels (nbtevo-carplay-advanced `tools/hud_c05.py --f54`), handle
+0x13 (1.JunctionView) after SetVisibility 1 off, 0x10 and 0x13 on, SwitchVisibility 0x14 -> 0x13. A 248 x 116 ruler picture (5140 bytes of picture data):
+
+| route | calls | from the first call to the last answer (board time) | drawn |
+|---|---|---|---|
+| MOST High, one message a segment | 3 segments of up to 2002 bytes | 111 ms | yes: texture x 158..405, y 0..115 (the box at x = 0 starts at texture x 158) |
+| control channel, segmented telegrams (INIC_SEGMENT=45) | 44 segments of 118 bytes (3 telegrams each), sent 50 ms apart | 2.18 s; each answered about 20 ms after it was sent | yes, the same |
+| control channel, unsegmented telegrams | 26 segments of 200 bytes | no answer | no |
+
+The answers to C05 come on the control channel (`handle, 00, segment number`) on both routes. Faster pacing of the control-channel segments was not tried, so the
+control channel's best time is not known (on the car each call took about 100 ms). The texture offset matches the car, where x = -158 filled the HUD.
+Not known: whether the car's head unit can open a MOST High connection named after a call (82.00.C05.6) for an application; what it puts into the fields of CA and
+F2 itself.
+
+**Polygons outside the picture (AddPolygon 0x21D, filled, kind 3, as single MOST High messages into 1.GuidingIcon, handle 5).** The picture lies at texture x 256, y 27 (a square
+sent at x 5..25, y 55..70 is drawn exactly there). Every polygon is answered (21D.D with the data) and is clipped, none stops the terminal:
+
+| sent (picture coordinates) | drawn |
+|---|---|
+| x -20..15, y -15..10 (over the left and top edges) | x -1..15, y -1..10 |
+| x 110..150, y 60..95 (over the right and bottom edges) | x 110..120, y 60..72 |
+| x 135..160, y 20..40 (right of the picture) | nothing |
+| x 40..60, y 85..100 (below it) | nothing |
+| a thin triangle from x 90 to x 30000 | x 90..120, no wrap |
+| a thin triangle from x 30 to x -30000 | x -1..30, no wrap |
+
+So the clip rectangle of this picture is x -1..120, y -1..72, not the 126 x 77 that ImageGetSize gives for the icons; points are 16-bit signed. Polygons into the junction view (handle 0x13, a
+bitmap picture shown with SwitchVisibility 0x14 -> 0x13) are answered but not drawn, as on the 6WB. The probe's own show and text calls had not been carried out within 45 s of board time
+(it sends a call every 1.5 s), so the run sent SetVisibility for handles 1 to 5 and the texts by MOST High before the polygons.
+
+Run (developer switches; `INIC_LOG=1` prints the MOST High commands and records; the probe guidance plays the network master and the navigation and sends the
+start-up on the control channel):
+
+    # one line per entry: <board time us> g <fblock>.<instance>.<fkt>.<op> <hex>   (h <records hex> for a packetizer batch)
+    INIC_LOG=1 INIC_MHP=<file> FR=c ARM=qemu LIVE=1 sh hmiemu/families/mini_f5x_hud/run_live.sh - <tag> 1700000000 45000
+    python3 -m hmiemu probe mini-f5x-hud ignition on; python3 -m hmiemu probe mini-f5x-hud speed 80; python3 -m hmiemu probe mini-f5x-hud guidance
+
+The run takes about 3 minutes; the HUD texture is `r_036BA000.png` in the run's folder. Checked with the units of section 1 (23c8 010_002_000).
 
 ## 9. State today
 

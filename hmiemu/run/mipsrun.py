@@ -265,6 +265,22 @@ def main():
             if c_ == 0x16 and k_ + 3 < n_: mep['t'] = (w[k_ + 1] & 0x1FFFFFFF, w[k_ + 2] >> 16, w[k_ + 2] & 0xFFFF); k_ += 4
             elif w[k_] == 0x00010101 and k_ + 1 < n_: mep['c'] = w[k_ + 1]; k_ += 2
             elif c_ == 0x09 and k_ + 4 < n_: mep['e'].append([v_ / 16.0 for v_ in w[k_ + 1:k_ + 5]]); k_ += 5
+            elif c_ == 0x0A and k_ + 5 < n_: k_ += 6        # a smoothed edge line (x1, y1, x2, y2 in sixteenths, width): the outline of a kind-3 polygon, not drawn here
+            elif c_ == 0x0D and k_ + 2 * (w[k_] & 0xFFFF) < n_ and mep['t']:      # 0D 01 nnnn: n vertices in whole pixels, every three a filled triangle (kind-3 polygons, their own colour)
+                cnt_ = w[k_] & 0xFFFF; v_ = [(w[k_ + 1 + 2 * i_], w[k_ + 2 + 2 * i_]) for i_ in range(cnt_)]; k_ += 1 + 2 * cnt_
+                mep['e'] = []   # a triangle-filled polygon comes as its 0A outline lines, one 09 (the closing edge), then 0D: that 09 is no polygon of its own (filled even-odd at 02 with the other polygons' closing edges, it striped the pictures)
+                ad_, tw_, th_ = mep['t']; px_ = vm_get(ad_, tw_, tw_, th_).copy(); col_ = ((mep['c'] & 0xFFFFFF) << 8 | mep['c'] >> 24) & 0xFFFFFFFF
+                for t_ in range(0, cnt_ - 2, 3):
+                    (x0_, y0_), (x1_, y1_), (x2_, y2_) = v_[t_:t_ + 3]
+                    ar_ = (x1_ - x0_) * (y2_ - y0_) - (x2_ - x0_) * (y1_ - y0_)
+                    if not ar_: continue
+                    yy_, xx_ = np.mgrid[max(0, min(y0_, y1_, y2_)):min(th_, max(y0_, y1_, y2_) + 1), max(0, min(x0_, x1_, x2_)):min(tw_, max(x0_, x1_, x2_) + 1)]
+                    if not yy_.size: continue
+                    xc_, yc_ = xx_ + 0.5, yy_ + 0.5
+                    e0_ = (x1_ - x0_) * (yc_ - y0_) - (y1_ - y0_) * (xc_ - x0_); e1_ = (x2_ - x1_) * (yc_ - y1_) - (y2_ - y1_) * (xc_ - x1_); e2_ = (x0_ - x2_) * (yc_ - y2_) - (y0_ - y2_) * (xc_ - x2_)
+                    in_ = ((e0_ >= 0) & (e1_ >= 0) & (e2_ >= 0)) if ar_ > 0 else ((e0_ <= 0) & (e1_ <= 0) & (e2_ <= 0))
+                    px_[yy_[in_], xx_[in_]] = col_; mep['px'] += int(in_.sum())
+                vm_put(ad_, tw_, px_); mep['n'] += 1
             elif c_ == 0x02:
                 if mep['e'] and mep['t']:
                     ad_, tw_, th_ = mep['t']; e_ = mep['e']
@@ -321,6 +337,15 @@ def main():
         if iq['out'] and n[0] - iq['at'] > 4000000: iq['out'] = 0
         while iq['q'] and iq['out'] < win_: iq['out'] += 1; iq['at'] = n[0]; mlb_put(0xFF1FEC80, iq['q'].pop(0))
     def inic_emit(k_, v_):                                       # '<function>' = a property of the INIC; 'm<source>.<fblock>.<instance>.<function>.<operation>' = a MOST control message
+        if k_ == 'p':                                            # 'p' = a whole port message (length, header, body) put on the packet receive channel as it is (developer probe of the asynchronous channel)
+            mlb_put(0xFF1FECC0, v_); return
+        if k_ in ('h', 'H'):                                     # 'h' = a batch of the head unit's packetizer (records, hmiemu/run/mhp_peer.py) sent over MOST High (MIPS_INIC_MHP); 'H': the connection ended (EndTx) after it
+            if mhp: mhp.send_batch(v_, end=(k_ == 'H'))
+            return
+        if k_[0] == 'g':                                         # 'g<fblock>.<instance>.<function>.<operation>[.e][.p]' = one message over MOST High on a connection of its own (MIPS_INIC_MHP; .e: EndTx after it; .p: as one packet over several blocks; frames of MIPS_INIC_MHP_FS bytes, default 1006, priority MIPS_INIC_MHP_PRIO, default 2: above the batches' 1)
+            q_ = k_[1:].split('.')
+            if mhp: mhp.send_message(tuple(int(x_, 16) for x_ in q_[:4]), v_, end='e' in q_[4:], frame_size=int(os.environ.get('MIPS_INIC_MHP_FS', '1006')), prio=int(os.environ.get('MIPS_INIC_MHP_PRIO', '2')), packet='p' in q_[4:])
+            return
         if k_[0] == 'm':
             src_, fb_, inst_, f_, op_ = [int(x_, 16) for x_ in k_[1:].split('.')]
             inic_send(bytes([(12 + len(v_)) >> 8, (12 + len(v_)) & 255, 7, 0x05, 0x01, 0x50, src_ >> 8, src_ & 255, fb_, inst_, f_ >> 4, (f_ & 15) << 4 | op_, len(v_) >> 8, len(v_) & 255]) + v_)
@@ -339,6 +364,7 @@ def main():
         if typ_ != 2: return
         mlb_put(rx_, bytes([0, 3, 2, fifo_ << 3 | 2, int(os.environ.get('MIPS_INIC_ACK', '44'), 16)]))                           # data: taken
         b_ = m_[3 + m_[2]:]
+        if mhp and fifo_ == 1: mhp.on_out(bytes(m_))
         if most_live is not None and fifo_ == 0 and len(m_) >= 12 and m_[2] == 5 and m_[6] != 1:     # to another device (target, FBlock, instance, function, operation, data)
             most_live.sent('%x' % (m_[4] << 8 | m_[5]), '%x' % m_[6], '%x' % m_[7], '%x' % (m_[8] << 4 | m_[9] >> 4), '%x' % (m_[9] & 15), m_[12:12 + (m_[10] << 8 | m_[11])].hex())
         if fifo_ == 2 and len(b_) >= 4:                               # INIC control message: function (12 bits), operation (4), length (2 bytes), data
@@ -349,7 +375,7 @@ def main():
             if fid_ == 0x202 and op_ == 2 and len(d_) == 2:              # the INIC's timer: its result after that many milliseconds (a millisecond = one system clock period here); a new one replaces the old
                 iq['timer'] = (n[0] + max(1, d_[0] << 8 | d_[1]) * tickb, bytes([0, 8, 1, 0x15, 0x20, 0x2C, 0, 2]) + d_); return
             if fid_ == 0x300 and op_ == 0 and d_[:1] == b'\x02' and inic_rel:
-                inic_at.extend((n[0] + b2_, k2_, v2_) for b2_, k2_, v2_ in inic_rel); inic_at.sort(); del inic_rel[:]
+                inic_at.extend((n[0] + b2_, k2_, v2_) for b2_, k2_, v2_ in inic_rel); inic_at.sort(key=lambda e_: e_[0]); del inic_rel[:]
             if fid_ == 0x300 and op_ == 0 and not iq['ntf']:            # the application leaves "protected": the notified properties follow
                 iq['ntf'] = True
                 for e_ in os.environ.get('MIPS_INIC_NTF', NTF).split(';'):
@@ -369,12 +395,20 @@ def main():
     for e_ in os.environ.get('MIPS_INIC_ANS', '').split(','):
         if '=' in e_: k_, v_ = e_.split('='); inic_ans[tuple(int(x_, 16) for x_ in k_.split('.'))] = (int(v_.split(':')[0], 16), bytes.fromhex(v_.split(':')[1]))
     if os.environ.get('MIPS_INIC'): mlb['inic'] = inic
+    # MIPS_INIC_MHP=1: the stand-in is also the head unit's end of MOST High at 0x100 (hmiemu/run/mhp_peer.py, docs/families/bmw-6wb.md section 8.8): it opens
+    # 82.00.300.0 to the cluster's packetizer for the 'h' batches of MIPS_INIC_AT, answers the cluster's back connection and acknowledges its blocks;
+    # every MHP command and every record that comes back is noted in the MediaLB log (developer stand-in)
+    mhp = None
+    if os.environ.get('MIPS_INIC_MHP'):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import mhp_peer
+        def mhp_emit(pm_): inic_at.append((n[0] + 20000, 'p', pm_)); inic_at.sort(key=lambda e_: e_[0])
+        mhp = mhp_peer.MhpPeer(mhp_emit, lambda t_: mlb['log'].append((n[0], t_, 0xFF1FECC0, b'')), frame_size=int(os.environ.get('MIPS_INIC_MHP_BFS', '200')))     # MIPS_INIC_MHP_BFS: the batches' frame size
     # MIPS_INIC_AT=<block>:<function>=<hex>[;...]: the stand-in reports a property at that block (503=03 network on, 506=01 locked ...);
     # <block>:m<source>.<fblock>.<instance>.<function>.<operation>=<hex> delivers a MOST control message from the network
     inic_at = []; inic_rel = []
     for e_ in os.environ.get('MIPS_INIC_AT', '').split(';'):
         if ':' in e_: b_, r_ = e_.split(':', 1); k_, v_ = r_.split('='); (inic_rel if b_[0] == '+' else inic_at).append((int(b_), k_, bytes.fromhex(v_)))      # +<blocks>: counted from the moment the firmware attaches (300 set to 2)
-    inic_at.sort()
+    inic_at.sort(key=lambda e_: e_[0])
     # MIPS_INIC_LIVE=<prefix>: the run's MOST port (hmiemu/run/livefile.py): control messages from the network, delivered once the firmware has
     # attached (INIC function 300 = 2), one at a time through the stand-in's window; the firmware's own control messages to other devices go out
     most_live = None
@@ -881,8 +915,10 @@ def main():
             dev = cap_poll()
             if irq.get('cell_until') is not None and n[0] >= irq['cell_until']: irq['cell_until'] = None; uc.mem_write(CELL, b'\0\0\0\0')
     trace = [int(x_) for x_ in os.environ['MIPS_TRACE'].split(':')] if os.environ.get('MIPS_TRACE') else None; trlog = []   # MIPS_TRACE=<from>:<to>: in fast mode, every block in that window with v0, v1, sp (a second hook that only watches)
+    tr_regs = [(nm_, globals()['UC_MIPS_REG_' + nm_.upper()]) for nm_ in 'a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 t8 t9 s0 s1 s2 s3 s4 s5 s6 s7'.split()] if os.environ.get('MIPS_TRACE_REGS') else []   # MIPS_TRACE_REGS=1: the trace also gives these registers
     def on_trace(uc, addr, size, _):
-        if trace[0] <= n[0] < trace[1]: trlog.append('%d %08X%s v0 %X v1 %X sp %08X ra %08X k0 %X status %X' % (n[0], addr & 0xFFFFFFFF, sym(addr & 0xFFFFFFFF), uc.reg_read(UC_MIPS_REG_V0) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_V1) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_SP) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_RA) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_K0) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_CP0_STATUS) & 0xFFFFFFFF))
+        if trace[0] <= n[0] < trace[1] and tr_regs: trlog.append('%d %08X%s %s' % (n[0], addr & 0xFFFFFFFF, sym(addr & 0xFFFFFFFF), ' '.join('%s %X' % (nm_, uc.reg_read(r_) & 0xFFFFFFFF) for nm_, r_ in tr_regs + [('v0', UC_MIPS_REG_V0), ('v1', UC_MIPS_REG_V1)])))
+        elif trace[0] <= n[0] < trace[1]: trlog.append('%d %08X%s v0 %X v1 %X sp %08X ra %08X k0 %X status %X' % (n[0], addr & 0xFFFFFFFF, sym(addr & 0xFFFFFFFF), uc.reg_read(UC_MIPS_REG_V0) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_V1) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_SP) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_RA) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_K0) & 0xFFFFFFFF, uc.reg_read(UC_MIPS_REG_CP0_STATUS) & 0xFFFFFFFF))
     # A block that starts at the first word of a page may be the delay slot of a jump that ended the page before (the emulator cuts
     # its blocks at page borders and carries the pending jump over). Going somewhere else from there, as entering an interrupt does,
     # lets that jump fire one instruction into the new place: the interrupt is lost and code runs twice. So no look at such a block;

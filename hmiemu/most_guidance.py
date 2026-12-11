@@ -77,6 +77,8 @@ class Session:
         # inlet "batch" (the MINI digital cluster): its wrapper refuses every drawing call but takes a batch of them in the function 0x300 Set (records
         # {fkt << 4 | operation u16, length u16, data}, at most 50 bytes a Set); the arrow is a double buffer (handles arrow, arrow2): drawn in the hidden one,
         # then SwitchVisibility 0x20E [hide][show]. late_s: how long the sender waits for the picture-format request 52/CFF before it starts without it.
+        # The set-up Sets go settle_s after the registry question; the drawing goes as soon as they are out and the unit has asked for the picture format (its answer
+        # is what makes the HMI take the visibility calls, docs/families/mini-digital-guidance.md section 12), at the latest draw_after_s after the set-up.
         # target "hud": the head unit selects the HUD for its navigation (HUDSelection, function C01, the value the plugin sends); the unit then draws the guidance in the HUD's own
         # navigation widget instead of the instrument display's (the HUD wins when both are selected, docs/families/mini-digital-guidance.md section 6)
         self.hud = target == 'hud' and bool(g.get('hud_select'))
@@ -111,7 +113,7 @@ class Session:
         self.state = 'setup'; self.t_setup = now
         if self.hud: self.q.append((self.fb, self.inst, 0xC01, 0, bytes.fromhex(self.g['hud_select'])))      # HUDSelection (a property Set, exactly two bytes)
         self._terminal(['setup'] + ['raw:%s' % r for r in self.g.get('setup_raw', [])])
-        return [('network', 'terminal set-up sent; the drawing follows in %d s' % self.draw_after)]
+        return [('network', 'terminal set-up sent; the drawing follows once the cluster has asked for the picture format (at the latest in %d s)' % self.draw_after)]
 
     def _start_draw(self, now):
         h = self.h; self.state = 'session'
@@ -160,7 +162,8 @@ class Session:
                 out.append((0x52, inst, int(ident, 16), 0xC, bytes.fromhex(st)))
                 if ident not in self.subscribed: self.subscribed.add(ident); ev.append(('network', 'the cluster subscribes to %s of the navigation (answered)' % ident.upper()))
         elif fb == 0x52 and fkt == 0xCFF and op == 2:                                # the picture format the cluster wants: answered, first byte 0
-            out.append((0x52, inst, 0xCFF, 0xC, b'\x00'))
+            ans = self.g.get('cff_answer', '00')                                     # controls guidance.cff_answer: hex, or 'echo' (the cluster's own request data)
+            out.append((0x52, inst, 0xCFF, 0xC, bytes(data) if ans == 'echo' else bytes.fromhex(ans)))
             if self.batch and not self.cff: self.cff = True; ev.append(('network', 'the cluster asks the navigation for its picture format (answered)'))
             if self.state == 'waiting' and not self.batch: ev += self._start(now)
         return out, ev
@@ -171,7 +174,7 @@ class Session:
             out.append((2, 0, 0xA00, 0xC, b'\x01')); self.next_cfg = now + 2.0
         if self.batch:
             if self.state == 'waiting' and self.asked and now - self.asked_at >= self.settle: ev += self._start_setup(now)
-            elif self.state == 'setup' and now - self.t_setup >= self.draw_after: ev += self._start_draw(now)
+            elif self.state == 'setup' and ((self.cff and not self.q) or now - self.t_setup >= self.draw_after): ev += self._start_draw(now)      # at once when the set-up is out and the picture format was asked (and answered); else after draw_after
         elif self.state == 'waiting' and self.asked and now - self.asked_at > self.late:     # it asks 52/CFF once a run: a probe started later goes on without
             ev += self._start(now, 'the cluster asks the registry but not for the picture format (asked once a run, earlier)')
         if self.next_upd is not None and now >= self.next_upd:
