@@ -18,7 +18,7 @@ supply, terminal 15 ignition).
 | `mini-f5x-basic` | lab run only (`run_fr.sh`); no `run` | CAN controller modelled in the FR runner (C_CAN layout); not reached by the firmware yet | no | no | no |
 | `bmw-nsi-basic` | lab run only (`run_fr.sh`); no `run` | CAN controller modelled in the FR runner (C_CAN layout, vector 48); the firmware sets 30 objects up and reads frames once the wake line is set and sends frames | no | no | no |
 | `mini-f5x-hud` | yes | yes (one bus, K-CAN, to the FR side) | HUD terminal (FBlock 0x82), live; calls are carried out, the terminal's answers (MOST High) do not come back | no | no |
-| `bmw-f3x-6wa` | yes | yes (to the FR side) | no (no MOST interface found in its units) | no | no |
+| `bmw-f3x-6wa` | yes | yes (to the FR side) | MOST over MediaLB (family document sections 10 and 11) | no | no |
 | `bmw-6wb` (both unit sets) | yes | yes (both processors read the same bus) | HUD terminal, two name sets, live through the stand-in interface chip | no | no |
 | `mini-digital` | yes | planned: only when the function processor's own firmware runs against the graphics unit | HUD terminal (FBlock 0x82, instance 0) and the network (master, registry), live through the stand-in interface chip (the board carries the MediaLB); the terminal takes the calls and answers with errors / processing acknowledgements (bitmap calls with format byte 0x83 get their result), no picture reacts: the HMI has no consumer for them, its HUD navigation is a picture from the head unit ([mini-digital.md](families/mini-digital.md) sections 7.2 and 8) | no | not modelled (video unit) |
 | `bmw-jci-basic` | lab run only (`run_fr.sh`); no `run` | CAN controller modelled in the FR runner (C_CAN at 0xC000, vector 48): 30 receive objects, one transmit object, frames go in and out | no | no | no |
@@ -36,7 +36,7 @@ Pictures that `frame` events carry (see the family documents):
 | family | `cluster` | `hud` |
 |---|---|---|
 | `mini-f5x-hud` | 320 x 120 | 480 x 240 (warped, mirrored) |
-| `bmw-f3x-6wa` | 640 x 160 (mask plus content) | 512 x 240 |
+| `bmw-f3x-6wa` | 640 x 160 (mask plus content) | 512 x 240 on variants with HUD |
 | `bmw-6wb` | 1280 x 480 (and a gear indicator window 198 x 46 blended into it) | 484 x 240 |
 | `mini-digital` | 368 x 480 centre display and the 480 x 240 `hud` ([mini-digital.md](families/mini-digital.md) section 8) | none |
 | `g30-mid` | 1280 x 480 | 800 x 480 (stays black) |

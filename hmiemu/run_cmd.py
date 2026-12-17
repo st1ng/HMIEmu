@@ -247,7 +247,7 @@ class FrMipsRun:
             self.cur_state = (st, text); self.ev.state(st, text)
 
     def clear_pictures(self):
-        for n in self.rec.DISPLAYS:
+        for n in getattr(self.rec, 'CLEAR_DISPLAYS', self.rec.DISPLAYS):
             try: os.unlink(os.path.join(self.out, n + '.png'))
             except FileNotFoundError: pass
 
@@ -403,7 +403,7 @@ class FrJadeRun(FrMipsRun):
             inic_log = os.path.join(self.rd, 'inic.txt')
             self.kids.start('MOST interface chip', [sys.executable, os.path.join(RUN_DIR, 'ports', 'inic_server.py'), str(ip)]
                             + ([os.path.join(RUN_DIR, 'ports', r.INIC_MODEL)] if getattr(r, 'INIC_MODEL', None) else []),      # a family's own chip model (bmw-f3x-6wa)
-                            env=dict(INIC_LIVE=os.path.join(self.rd, 'most')), cwd=self.dir, log=inic_log)
+                            env=dict(getattr(r, 'INIC_ENV', {}), INIC_LIVE=os.path.join(self.rd, 'most')), cwd=self.dir, log=inic_log)
             t = time.time()
             while time.time() - t < 10:                       # it serves one connection: the board must not connect before it listens
                 try:
@@ -417,7 +417,8 @@ class FrJadeRun(FrMipsRun):
                                      '-icount', 'shift=%d,align=off,sleep=off' % r.JADE_SHIFT] + loads + ['-device', 'loader,addr=0x%X,cpu-num=0' % r.ARM_ENTRY]
                                     + (shlex.split(os.environ['HMIEMU_DEV_QEMU_ARGS']) if os.environ.get('HMIEMU_DEV_QEMU_ARGS') else []),      # developers: more QEMU options (tracing, the debugger port)
                         env=jenv, cwd=self.dir, log=os.path.join(self.rd, 'arm.txt'))
-        self.kids.start('renderer', [sys.executable, os.path.join(RUN_DIR, 'run', 'jadelive.py'), os.path.join(self.rd, 'lists.bin'),
+        renderer = getattr(r, 'JADE_RENDERER', os.path.join(RUN_DIR, 'run', 'jadelive.py'))
+        self.kids.start('renderer', [sys.executable, renderer, os.path.join(self.rd, 'lists.bin'),
                                      os.path.join(self.rd, 'vram.bin'), '%X' % r.JADE_VBASE, self.fd] + r.JADE_DISPLAYS,
                         cwd=self.dir, log=os.path.join(self.rd, 'render.txt'))
         self.on = True
@@ -437,6 +438,10 @@ def main(args):
         return ev.done(False, NOT_READY.get(fam, 'unknown family %r' % fam))
     rec = recipe(fam); d = os.path.join(args.work, fam)
     if hasattr(rec, 'for_work'): rec = rec.for_work(d)          # a family with more than one unit set: the one that was set up
+    if hasattr(rec, 'for_variant'):
+        from hmiemu.setup.steps import SetupError
+        try: rec = rec.for_variant(getattr(args, 'variant', None))
+        except SetupError as e: return ev.done(False, str(e))
     vd = rec.variant_dir(d, args) if hasattr(rec, 'variant_dir') else d          # a family with variants (bmw-f3x-6wa) sets each one up in its own folder
     missing = [f for f in rec.OUTPUTS if not os.path.exists(os.path.join(vd, f))]
     if missing: return ev.done(False, 'not set up: %s missing in %s (run setup first)' % (', '.join(missing), vd))

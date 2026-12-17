@@ -165,6 +165,9 @@ def main(args):
     controls = load_controls(fam)
     if controls is None: return ev.done(False, 'no controls for family %r' % fam)
     if what == 'guidance':
+        if fam == 'bmw-f3x-6wa' and os.getenv('HMIEMU_DEV_6WA_MOST') == '1':
+            from hmiemu.families.bmw_f3x_6wa.recipe import GUIDANCE
+            controls['guidance'] = GUIDANCE
         return guidance(args, ev, fam, controls)
     if what == 'can':
         if len(rest) < 2: return ev.done(False, 'can <hex id> <hex data> [--period MS]')

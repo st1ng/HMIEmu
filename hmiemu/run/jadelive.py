@@ -75,6 +75,9 @@ class Live:
                 f.seek(self.off)
         return did
 
+    def image(self, fb, stride, bpp, height):
+        return self.g.image(fb, stride, bpp, height)
+
     def write(self):
         self.n += 1
         for name, bufs, rows, over in self.disp:
@@ -82,7 +85,7 @@ class Live:
             if fb not in self.g.frames: continue
             st, bpp, _y0, y1 = self.g.frames[fb]
             h = rows or (y1 + 1)
-            w, h, rgb = self.g.image(fb, st, bpp, h)
+            w, h, rgb = self.image(fb, st, bpp, h)
             if over is not None and over in self.g.frames:        # a picture layer laid over the display (BMW 6WA HUD): its lit pixels win
                 ost, obpp = self.g.frames[over][:2]; ow, _oh, orgb = self.g.image(over, ost, obpp, h)
                 if ow == w:
@@ -97,9 +100,9 @@ class Live:
             png(p + '.tmp', w, h, rgb); os.replace(p + '.tmp', p)
 
 
-def main(argv):
+def main(argv, renderer=Live):
     if len(argv) < 5: sys.exit(__doc__)
-    lv = Live(argv[0], argv[1], int(argv[2], 16), argv[3], [parse_display(x) for x in argv[4:]])
+    lv = renderer(argv[0], argv[1], int(argv[2], 16), argv[3], [parse_display(x) for x in argv[4:]])
     stop = []
     signal.signal(signal.SIGTERM, lambda *a: stop.append(1))
     while not stop:

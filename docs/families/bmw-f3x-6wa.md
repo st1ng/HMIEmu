@@ -1,10 +1,9 @@
-# Family `bmw-f3x-6wa`: BMW F2x/F3x cluster with HUD, option 6WA
+# Family `bmw-f3x-6wa`: BMW F2x/F3x cluster, option 6WA
 
-Both processors run the real firmware, joined by their link, and draw the
+On variants with HUD both processors run the real firmware, joined by their link, and draw the
 cluster display and the head-up display (HUD). Speed from CAN reaches both, with a stand-in for one calibration table. Most
 other contents show their "no data" forms because coding and the unit's data block are blank. The ARM side carries a MOST stack
-and the HUD terminal (FBlock 0x82): it attaches to the emulated MOST network and serves the registry (section 10); drawing from terminal calls is
-not reached yet.
+and the HUD terminal (FBlock 0x82): it attaches to the emulated MOST network and serves the registry (section 10); see section 10 for HUD routing and section 11 for the variant without HUD.
 
 Terms: **FR** is the Fujitsu FR family of 32-bit microcontrollers (big-endian); **ARM side** the ARM926 graphics processor
 (Fujitsu MB86R01 "Jade" family); a **display list** is a buffer of command words the graphics controller draws from; **HUD**
@@ -443,3 +442,44 @@ Addresses are 110c run-time addresses (arm.bin file offset + 0x422E9B40).
   - Format 0x83 (as on the MINI digital cluster) gets ResultAck `0005 00 nn` for each segment nn.
   - Nothing of the picture shows: no bitmap command draws into the picture surface 0x51A6C340, and the end-of-run memory
     dump of that surface is empty. Where the decoded C05 picture goes is open.
+
+## 11. Variant `ct-m-01-no-hud` (hardware 000009C4)
+
+Use the explicit id because the logistic name alone also covers hardware with HUD.
+To reproduce a particular version, point setup at a folder with just its five binary and XML pairs.
+The normal setup rule chooses the newest available version per unit.
+
+    python3 -m hmiemu setup bmw-f3x-6wa --variant ct-m-01-no-hud --psdz <folder>
+    python3 -m hmiemu run bmw-f3x-6wa --variant ct-m-01-no-hud
+
+In another terminal, wake the virtual cluster with `python3 -m hmiemu probe bmw-f3x-6wa ignition on`.
+The run emits cluster frames only. The output is `<work>/bmw-f3x-6wa/out/cluster.png`.
+
+On version 002.109.086 the FR units 110e, 1114 and 1111 occupy the same respective ranges as 110f, 1115 and 1112.
+ARM application 110b occupies 0x10040000 through 0x101BFFFF. Graphics unit 1117 follows at 0x101C0000 through 0x107FFFFF.
+The two processors exchange serial data and the original display lists give a 640 by 160 picture with placeholder
+instrument readings.
+
+### Experimental guidance without HUD
+
+Start the emulator, then keep the ignition probe running in another terminal. Start guidance in a third terminal with the developer switch for the cluster picture area.
+
+    python3 -m hmiemu run bmw-f3x-6wa --variant ct-m-01-no-hud
+    python3 -m hmiemu probe bmw-f3x-6wa ignition on
+    HMIEMU_DEV_6WA_MOST=1 python3 -m hmiemu probe bmw-f3x-6wa guidance --direction left --distance "50 m" --street "Turn left"
+
+On 002.109.086 the firmware draws the arrow, distance, unit and instruction. Check the picture after startup.
+The session event only confirms transmission. The renderer combines the latest intensity plane (0x502C2000 or
+0x502DB000) and RGB555 plane (0x50132000 or 0x50164000). They swap independently. Colour 0x8001 clears a pixel.
+Palette entries and horizontal placement can differ from a configured cluster. No coding data is simulated here.
+
+The MediaLB block at 0xFFF60000 uses interrupt controller 1, source 29. The firmware acknowledges transmit
+completion by writing 4 at offset 0x54. The simulated controller answers the initial all-FIFO command (0xC0)
+and adds a one-byte 0x50F report. Zero is a stand-in. This sets startup bit 0x40000, completing the mask
+0x7DFFFF and allowing attachment. Set INIC_LOG=1 locally to inspect the exchange in the work directory.
+
+This variant uses the same inic_6wa.py as the HUD variants. Its controller process alone receives
+`INIC_AGAIN=0` to keep the initial report and skip the repeats. With the default six repeats the
+probe entered the session but the cluster stayed on the instrument view. Repeating just the chip
+status reports reproduced this. Repeating just the network address reports allowed guidance to render.
+The individual status responsible is unknown.

@@ -1,15 +1,17 @@
 """Family bmw-f3x-6wa: set-up steps for its variants and the run settings (docs/families/bmw-f3x-6wa.md).
 
-Two variants share the design (a Fujitsu FR function processor and an ARM926 graphics processor joined by two serial pairs):
+Three variants share the design (a Fujitsu FR function processor and an ARM926 graphics processor joined by two serial pairs):
 
   ct-m-01  KOMBI-CT_M_01, F2x/F3x "Mid" cluster with option 6WA, with HUD     units 110f 1115 1112 / 110c 1118
+  ct-m-01-no-hud  KOMBI-CT_M_01 without HUD                                    units 110e 1114 1111 / 110b 1117
   ct-m-02  KOMBI-CT_M_02, F8x M cluster (Continental, with HUD)               units 25a5 25a9 25a7 / 25a6 25a8
 
-Each variant has the same roles, in the same places of the address space: an application unit for the FR processor (0x40000..0xDFFFF and
+The variants with HUD share a layout: an application unit for the FR processor (0x40000..0xDFFFF and
 0x120000..0x13FFFF), a configuration block (0x140000, 16 KB), a block of check-control data (0x144000, 16 KB), the ARM application (0x10040000, 2 MB)
-and the graphics data (0x10240000, 14 MB). Set-up (into <work>/bmw-f3x-6wa/<variant>/): the units unpacked by swfl_unpack.py, the function
+and the graphics data (0x10240000, 14 MB). Without HUD the ARM image is 1.5 MB and graphics start at 0x101C0000.
+Set-up (into <work>/bmw-f3x-6wa/<variant>/): the units unpacked by swfl_unpack.py, the function
 processor's flat image fr_flat.bin (the three FR units in one file from 0x40000, gaps FF), the ARM files arm.bin (loaded at 0x10040000) and
-gfx.bin (at 0x10240000), and the ARM side's flash for the QEMU board, jade/flash.<n>.bin and jade/flash.txt (hmiemu/run/jade_flash.py). The run
+gfx.bin (at the variant’s graphics address), and the ARM side's flash for the QEMU board, jade/flash.<n>.bin and jade/flash.txt (hmiemu/run/jade_flash.py). The run
 scripts (run_live.sh, run_play.sh, run_boot.sh) take VARIANT=<id> to use that folder; `hmiemu run bmw-f3x-6wa` takes --variant.
 
 Run (hmiemu/run_cmd.py FrJadeRun): the FR side on the C runner frrun and the ARM side on the QEMU board minijade, joined by their link socket (two
@@ -31,11 +33,11 @@ FR_SIZE = 0x108000                                   # 0x40000 .. 0x147FFF: appl
 # per variant: the logistic-name pattern, and the unit of each role with the address its image starts at
 VARIANTS = {
     'ct-m-01': dict(name=r'^KOMBI-CT_M_01(?:-|$)', fr_app='110f', fr_cfg='1115', fr_cc='1112', arm='110c', gfx='1118'),
+    'ct-m-01-no-hud': dict(name=None, fr_app='110e', fr_cfg='1114', fr_cc='1111', arm='110b', gfx='1117', gfx_base=0x101C0000),
     'ct-m-02': dict(name=r'^KOMBI-CT_M_02(?:-|$)', fr_app='25a5', fr_cfg='25a9', fr_cc='25a7', arm='25a6', gfx='25a8'),
 }
 ROLE_BASE = dict(fr_app=0x40000, fr_cfg=0x140000, fr_cc=0x144000, arm=0x10040000, gfx=0x10240000)
 FR_PARTS = tuple((ROLE_BASE[r], r, n) for r, n in (('fr_app', 0x100000), ('fr_cfg', 0x4000), ('fr_cc', 0x4000)))      # (address, role, size) of the function processor's image parts
-ARM_FILES = (('arm.bin', 0x10040000), ('gfx.bin', 0x10240000))
 FR_IMAGE = 'fr_flat.bin'
 OUTPUTS = ('fr_flat.bin', 'arm.bin', 'gfx.bin', 'jade/flash.txt')
 
@@ -75,7 +77,7 @@ def variant_of(name):
     if not name: return DEFAULT_VARIANT
     if name in VARIANTS: return name
     for vid, v in VARIANTS.items():
-        if re.search(v['name'], name): return vid
+        if v['name'] and re.search(v['name'], name): return vid
     raise steps.SetupError('%r is not a variant of bmw-f3x-6wa (%s)' % (name, ', '.join(VARIANTS)))
 
 
@@ -94,6 +96,8 @@ def base_of(out):
 def setup_steps(ctx):
     vid = variant_of(getattr(ctx, 'variant', None)); v = VARIANTS[vid]
     D = os.path.join(ctx.dir, vid); os.makedirs(D, exist_ok=True)
+    bases = dict(ROLE_BASE, gfx=v.get('gfx_base', ROLE_BASE['gfx']))
+    arm_files = [('arm.bin', bases['arm']), ('gfx.bin', bases['gfx'])]
     found = {}
     for role in ROLE_BASE:
         f = steps.find_unit(ctx.psdz, v[role])
@@ -105,8 +109,8 @@ def setup_steps(ctx):
         def unpack(role=role, u=u):
             out = py('swfl_unpack.py', found[role][0], os.path.join(D, u + '.bin'))
             base, size = base_of(out)
-            if base != ROLE_BASE[role] and not (role == 'fr_app' and base == FR_BASE):
-                raise steps.SetupError('unit %s loads at %X, the %s role is at %X (another software set?)' % (u, base, role, ROLE_BASE[role]))
+            if base != bases[role]:
+                raise steps.SetupError('unit %s loads at %X, the %s role is at %X (another software set?)' % (u, base, role, bases[role]))
             return dict(unit=u, version=found[role][2], source=found[role][0], base='%X' % base, size=size)
         S.append(dict(id='unit_' + u, text='unpack unit %s (%s) version %s' % (u, role, found[role][2]), inputs=[found[role][0], found[role][1]],
                       outputs=[os.path.join(vid, u + '.bin')], fn=unpack))
@@ -127,11 +131,26 @@ def setup_steps(ctx):
 
     def flash():
         os.makedirs(os.path.join(D, 'jade'), exist_ok=True)
-        out = py(os.path.join('..', 'run', 'jade_flash.py'), os.path.join('jade', 'flash'), *['%s@%X' % (f, a) for f, a in ARM_FILES], cwd=D)
+        out = py(os.path.join('..', 'run', 'jade_flash.py'), os.path.join('jade', 'flash'), *['%s@%X' % (f, a) for f, a in arm_files], cwd=D)
         steps.write_atomic(os.path.join(D, 'jade', 'flash.txt'), out.encode())
-    S.append(dict(id='jade_flash_' + vid, text="ARM side: the QEMU board's flash", inputs=[os.path.join(vid, f) for f, _ in ARM_FILES], outputs=[os.path.join(vid, 'jade', 'flash.txt')],
+    S.append(dict(id='jade_flash_' + vid, text="ARM side: the QEMU board's flash", inputs=[os.path.join(vid, f) for f, _ in arm_files], outputs=[os.path.join(vid, 'jade', 'flash.txt')],
                   fn=flash, code='1', params=dict(variant=vid)))
     return S
+
+
+def for_variant(name):
+    """Per-run settings, keeping the default and the HUD companion unchanged."""
+    from types import SimpleNamespace
+    vid = variant_of(name)
+    settings = SimpleNamespace(**{k: v for k, v in globals().items() if not k.startswith('_')})
+    if vid == 'ct-m-01-no-hud':
+        # Repeating the initial chip reports suppresses guidance on 110b (section 11).
+        settings.INIC_ENV = dict(INIC_AGAIN='0')
+        settings.CLEAR_DISPLAYS = DISPLAYS  # all variants share out/
+        settings.DISPLAYS = {'cluster': 'cluster'}
+        settings.JADE_DISPLAYS = JADE_DISPLAYS[:1]
+        settings.JADE_RENDERER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'render.py')
+    return settings
 
 
 def variant_dir(family_dir, args):
@@ -142,3 +161,12 @@ def variant_dir(family_dir, args):
 def flash_loaders(d):
     from hmiemu.families.mini_f5x_hud.recipe import flash_loaders as fl
     return fl(d)
+
+# Developer probe only. The cluster subscribes to both properties before asking
+# for the picture format. D10 is a placeholder. Preserve the 126:77 probe's aspect
+# ratio and hide the unused distance bar (handle 0x16) during setup.
+GUIDANCE = dict(transport='most', source='100', fblock='82', instance='0',
+                names='cic', dialect='f54', registry=['52.0'],
+                handles=dict(frame='01', street='02', distance='03', unit='04', arrow='05'),
+                arrow_area=[0, 7, 172, 112], gap_ms=80, update_ms=1000,
+                setup_raw=['219:000500', '204:001600'], status={'276': '01', 'd10': '00' * 9})

@@ -1,5 +1,5 @@
 #!/bin/sh
-# VARIANT=<id> (ct-m-01, ct-m-02) selects <work>/bmw-f3x-6wa/<id>/ (set-up output); without it the folder <work>/bmw-f3x-6wa itself.
+# VARIANT=<id> (ct-m-01, ct-m-01-no-hud, ct-m-02) selects <work>/bmw-f3x-6wa/<id>/ (set-up output); without it the folder <work>/bmw-f3x-6wa itself.
 # run_live.sh <can file> <tag> [fr ticks] [arm steps]: both processors of the BMW F3x "Mid with HUD" cluster in step; outputs in
 # $HMIEMU_WORK/bmw-f3x-6wa/live/<tag>/ (stopped after LIMIT seconds, default 300)
 # The link: two serial pairs (FR USART 70 and 78, ARM UART FFF43000 and FFF44000), 50-byte blocks moved by DMA on both sides
@@ -15,8 +15,7 @@ CAL=14d4f8=00,14d4f9=00,14d4fa=02,14d4fb=58,14d4fc=04,14d4fd=b0,14d4fe=07,14d4ff
 # armrun.py; [arm steps] is then the ARM side's virtual time in milliseconds (default 12000).
 ROOT=${HMIEMU_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; W=${HMIEMU_WORK:-$HOME/.hmiemu}; PYX=${HMIEMU_PYTHON:-python3}
 FREMU=${HMIEMU_FREMU:-$W/tools/fr-emulator}; HUDRUN=${HMIEMU_HUDRUN:-$W/tools/hudrun}; F=$W/bmw-f3x-6wa${VARIANT:+/$VARIANT}
-# the ARM files: arm.bin / gfx.bin as set-up writes them (<work>/bmw-f3x-6wa/<variant>/), else the first variant's unpacked names
-ARMBIN=arm.bin; GFXBIN=gfx.bin; [ -f $F/arm.bin ] || { ARMBIN=110c.bin; GFXBIN=1118.bin; }
+. "$ROOT/hmiemu/families/bmw_f3x_6wa/arm_files.sh"
 L="$FREMU/nikon-firmware-tools/Java/Emulator/lib/*"
 # FR=c: the function processor on the C runner hmiemu/run/fr/frrun (frrun.c + frcore.c; HMIEMU_FRRUN, else $HMIEMU_WORK/tools/frrun/frrun) instead of
 # HudRun on the Java core; same arguments and HUD_* settings, about 20 times faster
@@ -32,13 +31,13 @@ fi
 J=$!
 cd $F
 if [ "$ARM" = qemu ]; then
-  $PYX $ROOT/hmiemu/run/jade_flash.py $O/flash $ARMBIN@10040000 $GFXBIN@10240000 > $O/flash.txt
+  $PYX $ROOT/hmiemu/run/jade_flash.py $O/flash $ARMBIN@10040000 $GFXBIN@$GFXBASE > $O/flash.txt
   JADE_FLASH=$(sed -n 1p $O/flash.txt) JADE_IRC0=FFFFFE00 JADE_LOW=1000000 JADE_RAM=40000000:8000000,2000000:100000,1000000:100000 JADE_TIMER=14:39842000 JADE_LINK=$PORT \
   JADE_GDC=F1FC0000:1:0 JADE_GDCLOG=$O/lists.bin JADE_UARTTX=FFF43000:1:17,FFF44000:1:18 JADE_DMA=FFFD0000:16:${PORTS:-FFF43000,FFF44000} JADE_DMATMO=FFF4101C:1:13,FFF4111C:1:14 \
   JADE_DUMP=40000000:4000000:$O/vram.bin JADE_STOP_MS=${4:-12000} ${HMIEMU_QEMU:-$W/tools/qemu/build/qemu-system-arm} -M minijade -display none -monitor none -serial none \
     -icount shift=${SHIFT:-1},align=off,sleep=off $(sed -n 2p $O/flash.txt) -device loader,addr=0x10040004,cpu-num=0 > $O/arm.txt 2>&1 &
 else
-$PYX $ROOT/hmiemu/run/armrun.py ${4:-250000000} $ARMBIN@10040000 $GFXBIN@10240000 --entry 10040004 --jade --irc0 FFFFFE00 --low 1000000 --timer-irq 14 --tick 2 --tick-ms 1 --fast --ram 40000000:8000000 --ram 2000000:100000 --ram 1000000:100000 --gdc F1FC0000:1:0 --gdc-log $O/lists.bin --uart-tx FFF43000:1:17 --uart-tx FFF44000:1:18 --dma FFFD0000:16:${PORTS:-FFF43000,FFF44000} --dma-timeout FFF4101C:1:13 --dma-timeout FFF4111C:1:14 --link-sock $PORT:4000:$O/link.rec $EXTRA --dump 40000000:4000000:$O/vram.bin > $O/arm.txt 2>&1 &
+$PYX $ROOT/hmiemu/run/armrun.py ${4:-250000000} $ARMBIN@10040000 $GFXBIN@$GFXBASE --entry 10040004 --jade --irc0 FFFFFE00 --low 1000000 --timer-irq 14 --tick 2 --tick-ms 1 --fast --ram 40000000:8000000 --ram 2000000:100000 --ram 1000000:100000 --gdc F1FC0000:1:0 --gdc-log $O/lists.bin --uart-tx FFF43000:1:17 --uart-tx FFF44000:1:18 --dma FFFD0000:16:${PORTS:-FFF43000,FFF44000} --dma-timeout FFF4101C:1:13 --dma-timeout FFF4111C:1:14 --link-sock $PORT:4000:$O/link.rec $EXTRA --dump 40000000:4000000:$O/vram.bin > $O/arm.txt 2>&1 &
 fi
 # Watchdog: both runners are stopped after LIMIT seconds (default 300); the function processor's runner FRWAIT seconds (default 90) after the other has ended
 M=$!; T=0
